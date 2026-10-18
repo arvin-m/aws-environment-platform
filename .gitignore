@@ -28,3 +28,6 @@ htmlcov/
 dist/
 build/
 *.egg-info/
+
+# Local backend settings (contain account identifiers)
+backend.hcl

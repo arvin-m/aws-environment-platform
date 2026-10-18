@@ -1,0 +1,9 @@
+output "state_bucket" {
+  description = "Bucket holding Terraform state and saved plans."
+  value       = aws_s3_bucket.state.bucket
+}
+
+output "pipeline_role_arns" {
+  description = "Pipeline role ARNs by role name."
+  value       = { for k, r in aws_iam_role.pipeline : k => r.arn }
+}
