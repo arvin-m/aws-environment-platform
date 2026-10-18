@@ -1,0 +1,98 @@
+# Architecture
+
+The platform provisions short-lived application environments in AWS from an approved template.
+A request moves through policy validation, a reviewable Terraform plan, a separate human
+approval, deployment, verification, and destruction, with every step recorded durably.
+
+## Components
+
+```mermaid
+flowchart TB
+    cli["envctl (CLI)"] -->|"JWT (Cognito)"| api["HTTP API + API Lambda<br/>authorization, policy, transitions"]
+    api --> db[("DynamoDB<br/>requests, environments,<br/>operations, audit events")]
+    db -->|stream| pipe["EventBridge Pipe"]
+    pipe --> work[["SQS FIFO<br/>group = environment"]]
+    work --> worker["Worker Lambda"]
+    worker -->|"workflow_dispatch<br/>(GitHub App token)"| gha["GitHub Actions"]
+    gha -->|"OIDC role"| tf["Terraform"]
+    tf --> env["Application environment<br/>API Gateway + Lambda + DynamoDB"]
+    tf --> state[("S3<br/>state, plans")]
+    gha -->|"OIDC role"| results[["SQS<br/>pipeline results"]]
+    results --> worker
+    worker --> db
+    sched["EventBridge schedule"] --> recon["Reconciler Lambda<br/>expiry, stuck operations, drift"]
+    recon --> db
+    recon -->|"run status"| gha
+```
+
+The control plane (API, tables, queues, workers, state bucket) is deployed separately from the
+environments it creates. Environment state lives under its own key, so destroying an
+environment cannot reach control-plane resources.
+
+## Request lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> REQUESTED
+    REQUESTED --> PLANNING
+    PLANNING --> AWAITING_APPROVAL
+    AWAITING_APPROVAL --> PLANNING: approval expired or request revised
+    AWAITING_APPROVAL --> PROVISIONING: approved
+    PROVISIONING --> READY: applied and health check passed
+    READY --> DESTROYING: expiry or authorized destroy
+    AWAITING_APPROVAL --> DESTROYED: rejected or withdrawn
+    DESTROYING --> DESTROYED: resources verified removed
+    PLANNING --> FAILED
+    PROVISIONING --> FAILED
+    DESTROYING --> FAILED
+    FAILED --> PLANNING: operator retry
+    FAILED --> DESTROYING: operator cleanup
+```
+
+`FAILED` records which operation failed and the inventory known at that point. It never implies
+that no resources exist; cleanup from `FAILED` goes through `DESTROYING` and its verification.
+
+Every transition is a conditional write on the environment's version number. A transition that
+loses the race is rejected, not merged.
+
+## Reliability mechanisms
+
+| Concern | Mechanism |
+|---|---|
+| Request recorded but never dispatched | The state change and its pending operation are one DynamoDB write; the stream produced by that write is the dispatch. |
+| Concurrent operations on one environment | FIFO message group per environment, plus version-checked writes as the guarantee. |
+| Duplicate delivery | Each operation has an ID; a worker that finds the operation already started resumes it instead of dispatching again. |
+| Dispatch response lost | Each run is named with its operation ID, so the existing run is found before dispatching again. |
+| Pipeline result lost | The reconciler polls GitHub for runs that have not reported and repairs recorded state. |
+| Stale or replayed result | Results carry the operation ID and a one-time token; anything not matching the current operation is rejected. |
+| Expiry overlaps deployment | Expiry enqueues a destroy in the same message group, so it runs after the deployment settles. |
+| Resources changed outside the platform | The reconciler runs a refresh-only plan and reports drift without applying changes. |
+
+## Trust boundaries
+
+| Principal | Can | Cannot |
+|---|---|---|
+| Requester | Create requests, view and destroy own environments | Approve any request; view others' environments |
+| Approver | Approve or reject requests | Approve a request they created |
+| Operator | Retry, force cleanup, toggle provisioning off | Bypass the template allowlist |
+| API and worker roles | Read and write platform tables, dispatch workflows, read state | Create application resources |
+| `plan` pipeline role | Read state, write plan files | Change any resource |
+| `apply-environment` pipeline role | Manage allowlisted services tagged for an environment | Touch control-plane resources |
+| `apply-platform` pipeline role | Manage the control plane | Run from any branch other than `main` |
+
+Pipeline roles trust GitHub's OIDC provider only for this repository, the `main` branch, and the
+specific workflow file. Pull requests, including those from forks, receive no AWS role.
+
+## Naming
+
+Every IAM role and policy the platform creates uses the IAM path `/envplat/` and the name prefix
+`envplat-`, and every resource carries the tag `Project = aws-environment-platform`. Platform
+identities can therefore be listed and removed as a set without affecting other access in the
+account:
+
+```bash
+aws iam list-roles --path-prefix /envplat/
+```
+
+Application environments additionally carry `EnvironmentId` and `RequestId` tags, which the
+inventory and cleanup verification read.
