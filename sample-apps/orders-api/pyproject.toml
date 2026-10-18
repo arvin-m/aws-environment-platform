@@ -1,0 +1,13 @@
+[project]
+name = "orders-api"
+version = "0.1.0"
+description = "Orders API deployed into each provisioned environment."
+requires-python = ">=3.14"
+dependencies = ["boto3>=1.43"]
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "orders_api"
