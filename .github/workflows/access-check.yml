@@ -24,5 +24,6 @@ jobs:
         with:
           role-to-assume: ${{ vars.ENVPLAT_PLAN_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
       - name: Show assumed role
         run: aws sts get-caller-identity --query Arn --output text
