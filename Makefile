@@ -1,6 +1,6 @@
 .PHONY: check lint format typecheck test terraform
 
-TERRAFORM_DIRS := $(sort $(dir $(wildcard infra/*/versions.tf)))
+TERRAFORM_DIRS := $(sort $(dir $(wildcard infra/*/versions.tf infra/*/*/versions.tf)))
 
 check: lint typecheck test terraform
 

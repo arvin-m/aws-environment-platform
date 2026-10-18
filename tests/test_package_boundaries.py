@@ -24,6 +24,6 @@ def test_contracts_depends_on_no_workspace_package() -> None:
     assert not {d for d in _dependencies("contracts") if d.startswith(("envplat-", "envctl"))}
 
 
-@pytest.mark.parametrize("module", ["envplat_contracts", "envplat_backend", "envctl"])
+@pytest.mark.parametrize("module", ["envplat_contracts", "envplat_backend", "envctl", "orders_api"])
 def test_package_is_importable(module: str) -> None:
     importlib.import_module(module)
