@@ -1,0 +1,16 @@
+[project]
+name = "envctl"
+version = "0.1.0"
+description = "Command-line client for the environment platform."
+requires-python = ">=3.14"
+dependencies = ["envplat-contracts"]
+
+[tool.uv.sources]
+envplat-contracts = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "envctl"
