@@ -11,6 +11,7 @@
 *.tfplan
 tfplan
 crash.log
+.build/
 crash.*.log
 override.tf
 override.tf.json
