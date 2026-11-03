@@ -25,6 +25,12 @@ strict = true
 python_version = "3.14"
 files = ["packages", "sample-apps", "tests"]
 explicit_package_bases = true
+mypy_path = [
+    "packages/contracts/src",
+    "packages/backend/src",
+    "packages/cli/src",
+    "sample-apps/orders-api/src",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

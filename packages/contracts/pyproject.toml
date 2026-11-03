@@ -3,7 +3,9 @@ name = "envplat-contracts"
 version = "0.1.0"
 description = "Request, environment, and operation models shared by the API, workers, and CLI."
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "pydantic>=2.14,<3",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.1,<0.14"]
