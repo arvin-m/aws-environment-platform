@@ -96,3 +96,17 @@ aws iam list-roles --path-prefix /envplat/
 
 Application environments additionally carry `EnvironmentId` and `RequestId` tags, which the
 inventory and cleanup verification read.
+
+Environment resources are named `envplat-env-<environment-id>-...` and their roles live under
+`/envplat/env/`. Control-plane names never start with `envplat-env-`, so the
+`apply-environment` role's name-scoped permissions cannot reach the control plane.
+
+## Environment permissions
+
+| Control | Effect |
+|---|---|
+| Permissions boundary `envplat-environment-boundary` | Every role an environment creates is capped at item access to `envplat-env-*` tables and writing its own logs, whatever its own policy says. |
+| `iam:PermissionsBoundary` condition | `apply-environment` can create or change a role only under `/envplat/env/` and only with that boundary attached; it cannot remove or edit the boundary. |
+| `iam:PassedToService` condition | Environment roles can be passed to Lambda only. |
+| `aws:RequestTag/Project` deny | Tables, functions, and log groups cannot be created untagged. |
+| `ManagedBy` tag on HTTP APIs | APIs have generated IDs, so `apply-environment` may change an API only if it carries `ManagedBy = terraform/environment`. |

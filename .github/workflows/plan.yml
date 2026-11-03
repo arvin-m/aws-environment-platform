@@ -1,0 +1,97 @@
+name: Plan
+run-name: plan ${{ inputs.environment_id }} ${{ inputs.operation_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment_id:
+        description: Environment identifier
+        required: true
+        type: string
+      request_id:
+        description: Platform request identifier
+        required: true
+        type: string
+      size:
+        description: Environment size
+        required: true
+        type: choice
+        options: [small, medium]
+      operation_id:
+        description: Operation this run belongs to
+        required: true
+        type: string
+      nonce:
+        description: Value that binds the result to this dispatch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: environment-${{ inputs.environment_id }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ENVIRONMENT_ID: ${{ inputs.environment_id }}
+      REQUEST_ID: ${{ inputs.request_id }}
+      SIZE: ${{ inputs.size }}
+      OPERATION_ID: ${{ inputs.operation_id }}
+      NONCE: ${{ inputs.nonce }}
+      STATE_BUCKET: ${{ secrets.ENVPLAT_STATE_BUCKET }}
+      TEMPLATE_DIR: infra/templates/orders-api
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate inputs
+        run: .github/scripts/validate-inputs.sh ENVIRONMENT_ID REQUEST_ID SIZE OPERATION_ID NONCE
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.16.6"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.ENVPLAT_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Resolve platform settings
+        run: .github/scripts/platform-env.sh
+      - name: Terraform init
+        run: >-
+          terraform -chdir="$TEMPLATE_DIR" init
+          -backend-config="bucket=$STATE_BUCKET"
+          -backend-config="key=environments/$ENVIRONMENT_ID/terraform.tfstate"
+      - name: Terraform plan
+        run: >-
+          terraform -chdir="$TEMPLATE_DIR" plan -out=tfplan
+          -var="environment_id=$ENVIRONMENT_ID"
+          -var="request_id=$REQUEST_ID"
+          -var="size=$SIZE"
+      - name: Upload plan bundle
+        run: |
+          bundle="$RUNNER_TEMP/bundle.tar.gz"
+          tar -C "$TEMPLATE_DIR" -czf "$bundle" tfplan .build
+          sha=$(sha256sum "$bundle" | cut -d' ' -f1)
+          aws s3 cp "$bundle" "s3://$STATE_BUCKET/plans/$ENVIRONMENT_ID/$OPERATION_ID.tar.gz" --only-show-errors
+          terraform -chdir="$TEMPLATE_DIR" show -json tfplan | jq --arg sha "$sha" --arg source "$GITHUB_SHA" '{
+            bundle_sha256: $sha,
+            source_sha: $source,
+            template_version: .planned_values.outputs.template_version.value,
+            changes: ([.resource_changes[]?.change.actions | join("-") | select(. != "no-op" and . != "read")]
+              | group_by(.) | map({key: .[0], value: length}) | from_entries)
+          }' > "$RUNNER_TEMP/result.json"
+          echo "bundle sha256: $sha"
+      - name: Report result
+        run: .github/scripts/report-result.sh plan succeeded "$RUNNER_TEMP/result.json"
+      - name: Report failure
+        if: failure() && env.RESULTS_QUEUE_URL != ''
+        run: .github/scripts/report-result.sh plan failed

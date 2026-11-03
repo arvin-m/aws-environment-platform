@@ -1,0 +1,47 @@
+"""Hardening rules for GitHub Actions workflows."""
+
+import os
+import re
+from pathlib import Path
+
+import pytest
+
+GITHUB = Path(__file__).parent.parent / ".github"
+WORKFLOWS = sorted((GITHUB / "workflows").glob("*.yml"))
+
+
+def _run_blocks(text: str) -> list[str]:
+    """Return the body of every `run:` step."""
+    blocks: list[str] = []
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        match = re.match(r"^(\s*)(?:- )?run:(.*)$", line)
+        if not match:
+            continue
+        indent = len(match.group(1))
+        body = [match.group(2)]
+        for following in lines[i + 1 :]:
+            if following.strip() and len(following) - len(following.lstrip()) <= indent:
+                break
+            body.append(following)
+        blocks.append("\n".join(body))
+    return blocks
+
+
+@pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda p: p.name)
+def test_run_steps_take_inputs_only_through_env(workflow: Path) -> None:
+    assert not [b for b in _run_blocks(workflow.read_text()) if "${{" in b]
+
+
+@pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda p: p.name)
+def test_actions_are_pinned_to_a_commit(workflow: Path) -> None:
+    uses = re.findall(r"uses:\s*(\S+)", workflow.read_text())
+    assert uses
+    assert [u for u in uses if not re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u)] == []
+
+
+@pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda p: p.name)
+def test_referenced_scripts_exist_and_are_executable(workflow: Path) -> None:
+    for script in re.findall(r"\.github/scripts/[\w.-]+", workflow.read_text()):
+        path = GITHUB.parent / script
+        assert path.is_file() and os.access(path, os.X_OK), script

@@ -37,9 +37,8 @@ variable "log_retention_days" {
 }
 
 variable "permissions_boundary_arn" {
-  description = "Permissions boundary attached to the function role, when the deploying role requires one."
+  description = "Permissions boundary attached to the function role; the deploying role refuses roles without it."
   type        = string
-  default     = null
 }
 
 variable "extra_tags" {
