@@ -118,9 +118,29 @@ data "aws_iam_policy_document" "apply_environment" {
     }
   }
 
+  # Tagging is its own action, checked when a child resource such as a stage is created with tags.
   statement {
-    sid       = "ManageApis"
-    actions   = ["apigateway:DELETE", "apigateway:GET", "apigateway:PATCH", "apigateway:POST", "apigateway:PUT"]
+    sid       = "TagNewApiResources"
+    actions   = ["apigateway:TagResource"]
+    resources = [local.apis, "${local.apis}/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/ManagedBy"
+      values   = [local.managed_by]
+    }
+  }
+
+  statement {
+    sid = "ManageApis"
+    actions = [
+      "apigateway:DELETE",
+      "apigateway:GET",
+      "apigateway:PATCH",
+      "apigateway:POST",
+      "apigateway:PUT",
+      "apigateway:TagResource",
+      "apigateway:UntagResource",
+    ]
     resources = ["${local.apis}/*", "arn:aws:apigateway:${var.region}::/tags/*"]
     condition {
       test     = "StringEquals"
