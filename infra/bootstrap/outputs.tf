@@ -7,3 +7,8 @@ output "pipeline_role_arns" {
   description = "Pipeline role ARNs by role name."
   value       = { for k, r in aws_iam_role.pipeline : k => r.arn }
 }
+
+output "environment_boundary_arn" {
+  description = "Permissions boundary every environment role must carry."
+  value       = aws_iam_policy.environment_boundary.arn
+}

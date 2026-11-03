@@ -1,6 +1,6 @@
 locals {
-  template_version = "1.0.0"
-  name             = "envplat-${var.environment_id}-orders"
+  template_version = "1.1.0"
+  name             = "envplat-env-${var.environment_id}-orders"
 
   sizes = {
     small  = { memory_mb = 128, burst = 10, rate = 5 }
