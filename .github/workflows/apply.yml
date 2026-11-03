@@ -1,0 +1,98 @@
+name: Apply
+run-name: apply ${{ inputs.environment_id }} ${{ inputs.operation_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment_id:
+        description: Environment identifier
+        required: true
+        type: string
+      operation_id:
+        description: Operation this run belongs to
+        required: true
+        type: string
+      nonce:
+        description: Value that binds the result to this dispatch
+        required: true
+        type: string
+      bundle_sha256:
+        description: Approved plan bundle hash
+        required: true
+        type: string
+      source_sha:
+        description: Commit the plan was made from
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: environment-${{ inputs.environment_id }}
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ENVIRONMENT_ID: ${{ inputs.environment_id }}
+      OPERATION_ID: ${{ inputs.operation_id }}
+      NONCE: ${{ inputs.nonce }}
+      BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      STATE_BUCKET: ${{ secrets.ENVPLAT_STATE_BUCKET }}
+      TEMPLATE_DIR: infra/templates/orders-api
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+    steps:
+      - name: Validate inputs
+        run: |
+          [[ $SOURCE_SHA =~ ^[0-9a-f]{40}$ ]] || { echo "::error::SOURCE_SHA is invalid"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - name: Validate remaining inputs
+        run: .github/scripts/validate-inputs.sh ENVIRONMENT_ID OPERATION_ID NONCE BUNDLE_SHA256
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.16.6"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.ENVPLAT_APPLY_ENVIRONMENT_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Resolve platform settings
+        run: .github/scripts/platform-env.sh
+      - name: Fetch and verify plan bundle
+        run: |
+          bundle="$RUNNER_TEMP/bundle.tar.gz"
+          aws s3 cp "s3://$STATE_BUCKET/plans/$ENVIRONMENT_ID/$OPERATION_ID.tar.gz" "$bundle" --only-show-errors
+          if ! echo "$BUNDLE_SHA256  $bundle" | sha256sum --check --status; then
+            echo "::error::plan bundle hash does not match the approved hash"
+            exit 1
+          fi
+          tar -C "$TEMPLATE_DIR" -xzf "$bundle"
+      - name: Terraform init
+        run: >-
+          terraform -chdir="$TEMPLATE_DIR" init
+          -backend-config="bucket=$STATE_BUCKET"
+          -backend-config="key=environments/$ENVIRONMENT_ID/terraform.tfstate"
+      - name: Terraform apply
+        run: terraform -chdir="$TEMPLATE_DIR" apply tfplan
+      - name: Collect outputs
+        run: |
+          terraform -chdir="$TEMPLATE_DIR" output -json \
+            | jq 'with_entries(.value |= .value)' > "$RUNNER_TEMP/result.json"
+          echo "ENDPOINT=$(jq -r .endpoint "$RUNNER_TEMP/result.json")" >> "$GITHUB_ENV"
+      - name: Health check
+        run: .github/scripts/health-check.sh "$ENDPOINT"
+      - name: Report result
+        run: .github/scripts/report-result.sh apply succeeded "$RUNNER_TEMP/result.json"
+      - name: Report failure
+        if: failure() && env.RESULTS_QUEUE_URL != ''
+        run: .github/scripts/report-result.sh apply failed "$RUNNER_TEMP/result.json"
