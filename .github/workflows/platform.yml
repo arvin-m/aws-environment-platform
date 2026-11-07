@@ -1,0 +1,49 @@
+name: Platform
+run-name: platform ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: platform
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      STATE_BUCKET: ${{ secrets.ENVPLAT_STATE_BUCKET }}
+      PLATFORM_DIR: infra/platform
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.13.1"
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.16.6"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.ENVPLAT_APPLY_PLATFORM_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Resolve platform settings
+        run: .github/scripts/platform-env.sh
+      - name: Build backend bundle
+        run: .github/scripts/build-backend.sh "$PLATFORM_DIR/.build/backend"
+      - name: Terraform init
+        run: terraform -chdir="$PLATFORM_DIR" init -backend-config="bucket=$STATE_BUCKET"
+      - name: Terraform plan
+        run: terraform -chdir="$PLATFORM_DIR" plan -out=tfplan
+      - name: Terraform apply
+        run: terraform -chdir="$PLATFORM_DIR" apply tfplan

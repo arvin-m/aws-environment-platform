@@ -15,3 +15,62 @@ variable "result_max_receives" {
   type        = number
   default     = 5
 }
+
+variable "platform_boundary_arn" {
+  description = "Permissions boundary for control-plane roles."
+  type        = string
+}
+
+variable "work_max_receives" {
+  description = "Receives before a work message moves to the dead-letter queue."
+  type        = number
+  default     = 5
+}
+
+variable "work_visibility_seconds" {
+  description = "Seconds a received work message stays hidden."
+  type        = number
+  default     = 180
+}
+
+variable "dispatch_max_retries" {
+  description = "Retries before a stream record moves to the failure queue."
+  type        = number
+  default     = 10
+}
+
+variable "dispatch_max_record_age_seconds" {
+  description = "Oldest stream record the pipe retries; below the 24-hour stream retention."
+  type        = number
+  default     = 82800
+}
+
+variable "login_domain_prefix" {
+  description = "Globally unique prefix of the Cognito login domain."
+  type        = string
+  default     = "envplat-arvin-m"
+}
+
+variable "login_callback_url" {
+  description = "Loopback address the CLI listens on during login."
+  type        = string
+  default     = "http://localhost:8765/callback"
+}
+
+variable "log_retention_days" {
+  description = "Days to keep control-plane logs."
+  type        = number
+  default     = 14
+}
+
+variable "api_burst_limit" {
+  description = "HTTP API burst limit, in requests."
+  type        = number
+  default     = 20
+}
+
+variable "api_rate_limit" {
+  description = "HTTP API sustained limit, in requests per second."
+  type        = number
+  default     = 10
+}
