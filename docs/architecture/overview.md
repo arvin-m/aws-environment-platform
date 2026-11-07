@@ -110,3 +110,25 @@ Environment resources are named `envplat-env-<environment-id>-...` and their rol
 | `iam:PassedToService` condition | Environment roles can be passed to Lambda only. |
 | `aws:RequestTag/Project` deny | Tables, functions, and log groups cannot be created untagged. |
 | `ManagedBy` tag on HTTP APIs | APIs have generated IDs, so `apply-environment` may change an API only if it carries `ManagedBy = terraform/environment`. |
+
+## Control-plane permissions
+
+| Control | Effect |
+|---|---|
+| Permissions boundary `envplat-platform-boundary` | Every control-plane role under `/envplat/platform/` is capped at the control table and its stream, platform queues, integration secrets, and its own logs. No such role can change IAM or create application resources. |
+| `iam:PermissionsBoundary` condition | `apply-platform` can create a role only under `/envplat/platform/` with that boundary attached. |
+| Explicit denies | `apply-platform` cannot read or write secret values, remove or edit the boundary, or touch `envplat-env-*` functions, logs, and roles. |
+| `$default` JWT route | The API's only route requires a Cognito access token with the `envplat/api` scope, so an added path cannot be reached anonymously. |
+
+## Dispatch
+
+The pipe forwards a table change only when the item carries `pending_operation_id`. The FIFO
+message group is the environment ID and the deduplication ID is the operation ID. Messages carry
+identifiers only, so a worker always acts on the current item. Records the pipe cannot deliver
+move to `envplat-dispatch-failures`.
+
+## Provisioning switch
+
+The item `CONFIG` / `provisioning` in the control table holds `enabled`. When it is false or
+missing, no new plan or apply is dispatched. Destroys continue, so disabling provisioning never
+strands a running environment.

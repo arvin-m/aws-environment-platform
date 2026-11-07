@@ -12,3 +12,8 @@ output "environment_boundary_arn" {
   description = "Permissions boundary every environment role must carry."
   value       = aws_iam_policy.environment_boundary.arn
 }
+
+output "platform_boundary_arn" {
+  description = "Permissions boundary every control-plane role must carry."
+  value       = aws_iam_policy.platform_boundary.arn
+}
