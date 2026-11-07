@@ -262,7 +262,6 @@ data "aws_iam_policy_document" "apply_platform" {
       "cognito-idp:DescribeResourceServer",
       "cognito-idp:DescribeUserPool",
       "cognito-idp:DescribeUserPoolClient",
-      "cognito-idp:DescribeUserPoolDomain",
       "cognito-idp:GetGroup",
       "cognito-idp:GetUserPoolMfaConfig",
       "cognito-idp:ListTagsForResource",
@@ -281,6 +280,13 @@ data "aws_iam_policy_document" "apply_platform" {
       variable = "aws:ResourceTag/ManagedBy"
       values   = [local.platform_managed_by]
     }
+  }
+
+  # This call takes a domain name, so it has no resource to scope or tag-check.
+  statement {
+    sid       = "ReadLoginDomains"
+    actions   = ["cognito-idp:DescribeUserPoolDomain"]
+    resources = ["*"]
   }
 
   statement {
