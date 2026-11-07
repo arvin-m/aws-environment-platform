@@ -105,10 +105,8 @@ resource "aws_pipes_pipe" "dispatch" {
 
   target_parameters {
     # The worker reads the current item, so the message carries identifiers only.
-    input_template = jsonencode({
-      environment_id = "<$.dynamodb.NewImage.environment_id.S>"
-      operation_id   = "<$.dynamodb.NewImage.pending_operation_id.S>"
-    })
+    # A plain string, because jsonencode escapes the angle brackets of pipe variables.
+    input_template = "{\"environment_id\":\"<$.dynamodb.NewImage.environment_id.S>\",\"operation_id\":\"<$.dynamodb.NewImage.pending_operation_id.S>\"}"
 
     sqs_queue_parameters {
       message_group_id         = "$.dynamodb.NewImage.environment_id.S"

@@ -36,3 +36,10 @@ def test_control_plane_roles_carry_the_boundary() -> None:
     for role in roles:
         assert re.search(r"permissions_boundary\s*=\s*var\.platform_boundary_arn", role)
         assert re.search(r'path\s*=\s*"/envplat/platform/"', role)
+
+
+def test_pipe_variables_are_not_json_encoded() -> None:
+    template = re.search(r"input_template\s*=\s*(.+)", SOURCE)
+    assert template
+    assert template.group(1).startswith('"')
+    assert "<$.dynamodb.NewImage.environment_id.S>" in template.group(1)
