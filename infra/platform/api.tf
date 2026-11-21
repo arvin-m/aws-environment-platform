@@ -30,7 +30,7 @@ data "aws_iam_policy_document" "api" {
       "dynamodb:Query",
       "dynamodb:UpdateItem",
     ]
-    resources = [aws_dynamodb_table.control.arn]
+    resources = [aws_dynamodb_table.control.arn, "${aws_dynamodb_table.control.arn}/index/*"]
   }
 
   statement {
@@ -65,8 +65,8 @@ resource "aws_lambda_function" "api" {
   handler          = "envplat_backend.api.handle"
   filename         = data.archive_file.backend.output_path
   source_code_hash = data.archive_file.backend.output_base64sha256
-  memory_size      = 256
-  timeout          = 10
+  memory_size      = 512
+  timeout          = 15
 
   environment {
     variables = {
