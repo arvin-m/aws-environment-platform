@@ -132,3 +132,22 @@ move to `envplat-dispatch-failures`.
 The item `CONFIG` / `provisioning` in the control table holds `enabled`. When it is false or
 missing, no new plan or apply is dispatched. Destroys continue, so disabling provisioning never
 strands a running environment.
+
+## API
+
+Every route sits behind the JWT authorizer. Role and ownership checks run in the backend before
+the state machine, so a refused caller learns nothing about the environment's state.
+
+| Route | Allowed callers |
+|---|---|
+| `POST /environments` | Requesters. Idempotent on `request_id`; validates policy, records the request, and starts its plan in one write. |
+| `POST /environments/{id}/plan` | The owner, or an operator retrying from `FAILED`. A body with `size` or `expires_at` revises the request and invalidates the current plan. |
+| `POST /environments/{id}/approve` | Approvers other than the requester. The body names the plan hash and request revision that were reviewed. |
+| `POST /environments/{id}/reject` | Approvers, or the owner withdrawing the request. |
+| `POST /environments/{id}/destroy` | The owner, or an operator for cleanup. |
+| `GET /environments`, `GET /environments/{id}`, `GET /environments/{id}/audit` | Requesters see their own environments; approvers and operators see all. |
+| `PUT /admin/provisioning` | Operators. |
+
+Identity is the token's `sub` claim, so a recreated username never inherits another user's
+environments. Each change is one transaction holding the version-checked environment record and
+its audit event; refused decisions are audited as well. Responses never include operation nonces.

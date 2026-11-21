@@ -3,6 +3,7 @@ members = ["packages/*", "sample-apps/*"]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28",
     "moto[dynamodb]>=5.2",
     "mypy>=2.4",
     "pytest>=9.1",
