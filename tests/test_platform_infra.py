@@ -3,6 +3,9 @@
 import re
 from pathlib import Path
 
+from envplat_backend import store
+from envplat_contracts.models import Environment
+
 PLATFORM = Path(__file__).parent.parent / "infra" / "platform"
 SOURCE = "\n".join(p.read_text() for p in sorted(PLATFORM.glob("*.tf")))
 
@@ -43,3 +46,39 @@ def test_pipe_variables_are_not_json_encoded() -> None:
     assert template
     assert template.group(1).startswith('"')
     assert "<$.dynamodb.NewImage.environment_id.S>" in template.group(1)
+
+
+def test_table_indexes_match_what_the_store_queries() -> None:
+    # The first key_schema block of each index is its partition key.
+    pattern = r'global_secondary_index \{\s*name\s*=\s*"([\w-]+)".*?attribute_name\s*=\s*"(\w+)"'
+    indexes = dict(re.findall(pattern, SOURCE, re.S))
+    assert indexes == {store.OWNER_INDEX: "owner", store.STATE_INDEX: "state"}
+
+
+def test_pipe_filter_uses_the_attributes_the_store_writes() -> None:
+    environment = Environment.model_validate(
+        {
+            "environment_id": "demo-0001",
+            "request": {
+                "environment_id": "demo-0001",
+                "request_id": "req-0001",
+                "owner": "sub-alice",
+                "template": "orders-api",
+                "template_version": "1.1.0",
+                "size": "small",
+                "expires_at": "2026-11-21T12:00:00+00:00",
+            },
+            "state": "PLANNING",
+            "operation": {
+                "operation_id": "op-1",
+                "kind": "plan",
+                "nonce": "n" * 24,
+                "started_at": "2026-11-20T12:00:00+00:00",
+            },
+            "created_at": "2026-11-20T12:00:00+00:00",
+            "updated_at": "2026-11-20T12:00:00+00:00",
+        }
+    )
+    item = store._environment_item(environment)
+    for attribute in [*re.findall(r"NewImage\.(\w+)\.S", SOURCE), "pending_operation_id"]:
+        assert attribute in item, attribute
