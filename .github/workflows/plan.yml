@@ -82,7 +82,7 @@ jobs:
           bundle="$RUNNER_TEMP/bundle.tar.gz"
           tar -C "$TEMPLATE_DIR" -czf "$bundle" tfplan .build
           sha=$(sha256sum "$bundle" | cut -d' ' -f1)
-          aws s3 cp "$bundle" "s3://$STATE_BUCKET/plans/$ENVIRONMENT_ID/$OPERATION_ID.tar.gz" --only-show-errors
+          aws s3 cp "$bundle" "s3://$STATE_BUCKET/plans/$ENVIRONMENT_ID/$sha.tar.gz" --only-show-errors
           terraform -chdir="$TEMPLATE_DIR" show -json tfplan | jq --arg sha "$sha" --arg source "$GITHUB_SHA" '{
             bundle_sha256: $sha,
             source_sha: $source,
