@@ -1,0 +1,3 @@
+github_repository = "<owner>/<repository>"
+# From GET /repos/<owner>/<repository>/actions/oidc/customization/sub with ID-based claims.
+github_subject_prefix = "repo:<owner>@<owner-id>/<repository>@<repository-id>"
