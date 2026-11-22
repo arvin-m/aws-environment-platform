@@ -72,7 +72,7 @@ jobs:
       - name: Fetch and verify plan bundle
         run: |
           bundle="$RUNNER_TEMP/bundle.tar.gz"
-          aws s3 cp "s3://$STATE_BUCKET/plans/$ENVIRONMENT_ID/$OPERATION_ID.tar.gz" "$bundle" --only-show-errors
+          aws s3 cp "s3://$STATE_BUCKET/plans/$ENVIRONMENT_ID/$BUNDLE_SHA256.tar.gz" "$bundle" --only-show-errors
           if ! echo "$BUNDLE_SHA256  $bundle" | sha256sum --check --status; then
             echo "::error::plan bundle hash does not match the approved hash"
             exit 1

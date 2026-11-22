@@ -59,3 +59,17 @@ def test_job_environment_takes_no_settings_from_plain_variables() -> None:
     # Step logs print the job environment; only secrets are masked there.
     for workflow in WORKFLOWS:
         assert not re.findall(r"^\s+\w+: \$\{\{ vars\.(?!AWS_REGION\b)", workflow.read_text(), re.M)
+
+
+def test_apply_fetches_the_bundle_the_plan_stored() -> None:
+    # The apply has its own operation ID, so only the approved hash can name the plan's bundle.
+    workflows = GITHUB / "workflows"
+    stored = re.findall(
+        r"plans/\$ENVIRONMENT_ID/\$(\w+)\.tar\.gz", (workflows / "plan.yml").read_text()
+    )
+    fetched = re.findall(
+        r"plans/\$ENVIRONMENT_ID/\$(\w+)\.tar\.gz", (workflows / "apply.yml").read_text()
+    )
+    assert stored == ["sha"]
+    assert fetched == ["BUNDLE_SHA256"]
+    assert re.search(r"sha=\$\(sha256sum \"\$bundle\"", (workflows / "plan.yml").read_text())
