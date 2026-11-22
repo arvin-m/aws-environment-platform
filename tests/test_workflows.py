@@ -45,3 +45,11 @@ def test_referenced_scripts_exist_and_are_executable(workflow: Path) -> None:
     for script in re.findall(r"\.github/scripts/[\w.-]+", workflow.read_text()):
         path = GITHUB.parent / script
         assert path.is_file() and os.access(path, os.X_OK), script
+
+
+@pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda p: p.name)
+def test_nonce_never_reaches_a_printed_environment(workflow: Path) -> None:
+    text = workflow.read_text()
+    assert "inputs.nonce" not in text
+    if re.search(r"^\s+nonce:\s*$", text, re.M):
+        assert ".github/scripts/load-nonce.sh" in text

@@ -40,7 +40,6 @@ jobs:
     env:
       ENVIRONMENT_ID: ${{ inputs.environment_id }}
       OPERATION_ID: ${{ inputs.operation_id }}
-      NONCE: ${{ inputs.nonce }}
       BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
       SOURCE_SHA: ${{ inputs.source_sha }}
       STATE_BUCKET: ${{ secrets.ENVPLAT_STATE_BUCKET }}
@@ -55,6 +54,8 @@ jobs:
         with:
           ref: ${{ inputs.source_sha }}
           persist-credentials: false
+      - name: Load nonce
+        run: .github/scripts/load-nonce.sh
       - name: Validate remaining inputs
         run: .github/scripts/validate-inputs.sh ENVIRONMENT_ID OPERATION_ID NONCE BUNDLE_SHA256
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
