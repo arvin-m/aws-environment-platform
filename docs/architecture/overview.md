@@ -176,6 +176,25 @@ change as an audit event with actor `reconciler`.
 
 A result that arrives after the reconciler has failed its operation is refused as stale.
 
+## Monitoring
+
+Every function logs JSON. Each line carries the Lambda request ID, and the worker, results, and
+reconciler lines also carry `environment_id`, `operation_id`, and `outcome`, so one query follows
+an operation across all of them. Each reconciler run ends with one `sweep` line that holds every
+outcome count, zeros included; metric filters turn `needs_attention` and `error` into the
+`EnvironmentPlatform` metrics `NeedsAttention` and `SweepErrors`.
+
+| Alarm | Fires when |
+|---|---|
+| `envplat-cleanup-failed` | A sweep found an environment whose destroy failed three times in a row |
+| `envplat-reconciler-errors` | The reconciler failed, or could not check an environment |
+| `envplat-work-dlq-messages` | A work message failed 5 times |
+| `envplat-results-dlq-messages` | A pipeline result failed 5 times |
+| `envplat-dispatch-failures-messages` | The table stream could not reach the work queue |
+
+Alarms notify the SNS topic `envplat-alerts`, which emails `alarm_email` when it is set. Each
+alarm's description names its runbook in [`docs/runbooks`](../runbooks/README.md).
+
 ## Provisioning switch
 
 The item `CONFIG` / `provisioning` in the control table holds `enabled`. When it is false or
