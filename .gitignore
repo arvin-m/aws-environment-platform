@@ -31,5 +31,6 @@ dist/
 build/
 *.egg-info/
 
-# Local backend settings (contain account identifiers)
+# Local settings (contain account and repository identifiers)
 backend.hcl
+terraform.tfvars

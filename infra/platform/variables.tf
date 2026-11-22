@@ -48,7 +48,7 @@ variable "dispatch_max_record_age_seconds" {
 variable "login_domain_prefix" {
   description = "Globally unique prefix of the Cognito login domain."
   type        = string
-  default     = "envplat-arvin-m"
+  default     = "envplat-hollow-lantern-6037"
 }
 
 variable "login_callback_url" {
