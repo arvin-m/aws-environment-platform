@@ -48,3 +48,15 @@ def test_operation_error_is_shown_literally() -> None:
         "plan": None,
     }
     assert "[inputs] invalid" in _text(render.environment(env))
+
+
+def test_nested_outputs_get_one_row_per_entry() -> None:
+    outputs = {
+        "endpoint": "https://api.example.test/",
+        "inventory": {"table_arn": "arn:aws:dynamodb:x", "api_id": "abc123"},
+    }
+    assert render.output_rows(outputs) == [
+        ("Output endpoint", "https://api.example.test/"),
+        ("Output inventory.api_id", "abc123"),
+        ("Output inventory.table_arn", "arn:aws:dynamodb:x"),
+    ]
