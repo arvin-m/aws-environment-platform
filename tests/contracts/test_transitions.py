@@ -302,6 +302,28 @@ def test_failure_keeps_the_failed_operation_and_inventory() -> None:
     assert failed.resources_may_exist
 
 
+def _destroy(environment: Environment, operation_id: str) -> Environment:
+    return _step(environment, StartDestroy(operation_id=operation_id, nonce=NONCE, reason="retry"))
+
+
+def test_destroy_attempts_count_consecutive_destroys() -> None:
+    destroying = environment_in(S.DESTROYING)
+    assert destroying.destroy_attempts == 1
+    failed = _step(destroying, _result(destroying, status="failed"))
+    again = _destroy(failed, "op-destroy-2")
+    assert again.destroy_attempts == 2
+    failed_again = _step(again, _result(again, status="failed"))
+    assert _destroy(failed_again, "op-destroy-3").destroy_attempts == 3
+
+
+def test_destroy_attempts_restart_after_another_operation() -> None:
+    destroying = environment_in(S.DESTROYING)
+    failed = _step(destroying, _result(destroying, status="failed"))
+    planning = _step(failed, StartPlan(operation_id="op-plan-2", nonce=NONCE))
+    planned = _step(planning, _result(planning, status="failed"))
+    assert _destroy(planned, "op-destroy-2").destroy_attempts == 1
+
+
 def test_plan_result_without_required_outputs_is_rejected() -> None:
     planning = environment_in(S.PLANNING)
     with pytest.raises(ValueError, match="bundle_sha256"):

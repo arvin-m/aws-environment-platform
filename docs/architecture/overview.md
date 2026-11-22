@@ -67,6 +67,7 @@ loses the race is rejected, not merged.
 | Dispatch response lost | Each run is named with its operation ID, so the existing run is found before dispatching again. |
 | Pipeline result lost | Each result is stored in the state bucket before it is sent. The reconciler finds finished runs that never reported and applies the stored result, or fails the operation if none exists. |
 | Stale or replayed result | Results carry the operation ID and a one-time token; anything not matching the current operation is rejected. |
+| Cleanup fails | The environment stays `FAILED` with `resources may exist` and the error. The reconciler retries the destroy twice, 30 minutes apart, then reports it as `needs_attention` for an operator. |
 | Expiry overlaps deployment | The reconciler starts the expiry destroy only once no operation is in flight, so it never races a deployment. |
 | Resources changed outside the platform | The reconciler runs a refresh-only plan and reports drift without applying changes. |
 
@@ -167,9 +168,9 @@ change as an audit event with actor `reconciler`.
 
 | Finds | Does |
 |---|---|
-| `READY` or `FAILED` past `expires_at` | Starts a destroy with reason `expired`; it runs through the worker and the destroy workflow like any other. |
+| `READY`, or `FAILED` after a plan or apply, past `expires_at` | Starts a destroy with reason `expired`; it runs through the worker and the destroy workflow like any other. |
 | `AWAITING_APPROVAL` past `expires_at` | Closes it as `DESTROYED` when nothing was deployed; destroys it when an earlier apply may have left resources. |
-| `FAILED` after a failed destroy, past `expires_at` | Nothing. Repeating a failing destroy every sweep would loop, so an operator decides. |
+| `FAILED` after a failed destroy | Starts another destroy 30 minutes after the failure, until three have run in a row, whatever the expiry. After that it only counts the environment as `needs_attention` each sweep and leaves it to an operator. |
 | A pending operation with no dispatch record after 15 minutes | Sends its work message again; the worker ignores duplicates. |
 | A pending operation whose run finished more than 5 minutes ago | Reads `results/<environment>/<operation>.json` from the state bucket and applies it with the same checks as a delivered result. Without a stored result, fails the operation with the run's conclusion; a failed apply keeps `resources may exist`, so a destroy is still required. |
 

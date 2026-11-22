@@ -356,3 +356,18 @@ def test_lambda_events_are_routed_with_the_authorizer_claims(
     assert missing["statusCode"] == 401
     unknown = handle(event("/other", claims), None)  # type: ignore[arg-type]
     assert unknown["statusCode"] == 404
+
+
+def test_refusal_detail_is_bounded(service: EnvironmentService, store: Store) -> None:
+    with pytest.raises(Exception, match="not allowed"):
+        service.request(
+            Caller("sub-alice", "alice", frozenset({Role.REQUESTER})),
+            environment_id="demo-0001",
+            request_id="req-0001",
+            template="x" * 2000,
+            template_version="1.1.0",
+            size="small",
+            expires_at=datetime(2026, 11, 20, 16, 0, tzinfo=UTC),
+        )
+    [refusal] = store.audit_events("demo-0001")
+    assert len(refusal["detail"]) == 500

@@ -88,6 +88,7 @@ def environment(env: dict[str, Any], *, detail: bool = False) -> Table:
                 else "-",
             ),
             ("Resources may exist", "yes" if env["resources_may_exist"] else "no"),
+            ("Destroy attempts", str(env.get("destroy_attempts", 0))),
             ("Created", _time(env["created_at"])),
             ("Updated", _time(env["updated_at"])),
         ]
