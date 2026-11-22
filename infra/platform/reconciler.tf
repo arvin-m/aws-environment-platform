@@ -71,6 +71,12 @@ resource "aws_lambda_function" "reconciler" {
   memory_size      = 512
   timeout          = 120
 
+  logging_config {
+    log_format            = "JSON"
+    application_log_level = "INFO"
+    system_log_level      = "WARN"
+  }
+
   environment {
     variables = {
       CONTROL_TABLE          = aws_dynamodb_table.control.name

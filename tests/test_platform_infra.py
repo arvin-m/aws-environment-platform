@@ -129,3 +129,33 @@ def test_identifying_settings_stay_out_of_plan_output() -> None:
     }
     for name, body in blocks.items():
         assert re.search(r"sensitive\s*=\s*true", body), name
+
+
+def test_every_function_logs_json() -> None:
+    functions = _blocks("aws_lambda_function")
+    assert functions
+    for function in functions:
+        assert re.search(r'log_format\s*=\s*"JSON"', function)
+
+
+def test_every_alarm_notifies_the_alert_topic() -> None:
+    alarms = _blocks("aws_cloudwatch_metric_alarm")
+    assert alarms
+    for alarm in alarms:
+        assert re.search(r"alarm_actions\s*=\s*\[aws_sns_topic\.alerts\.arn\]", alarm)
+
+
+def test_sweep_metrics_read_fields_the_reconciler_logs() -> None:
+    block = re.search(r"sweep_metrics = \{(.*?)\}", SOURCE, re.S)
+    assert block
+    fields = re.findall(r'= "(\w+)"', block.group(1))
+    assert fields and set(fields) <= set(
+        importlib.import_module("envplat_backend.reconciler").OUTCOMES
+    )
+
+
+def test_alarm_email_stays_out_of_logs() -> None:
+    variable = re.search(r'variable "alarm_email" \{(.*?)\n\}', SOURCE, re.S)
+    assert variable and re.search(r"sensitive\s*=\s*true", variable.group(1))
+    workflow = (PLATFORM.parents[1] / ".github" / "workflows" / "platform.yml").read_text()
+    assert "TF_VAR_alarm_email: ${{ secrets." in workflow

@@ -66,6 +66,12 @@ resource "aws_lambda_function" "worker" {
   memory_size      = 512
   timeout          = var.worker_timeout_seconds
 
+  logging_config {
+    log_format            = "JSON"
+    application_log_level = "INFO"
+    system_log_level      = "WARN"
+  }
+
   environment {
     variables = {
       CONTROL_TABLE          = aws_dynamodb_table.control.name
@@ -136,6 +142,12 @@ resource "aws_lambda_function" "results" {
   source_code_hash = data.archive_file.backend.output_base64sha256
   memory_size      = 512
   timeout          = var.results_timeout_seconds
+
+  logging_config {
+    log_format            = "JSON"
+    application_log_level = "INFO"
+    system_log_level      = "WARN"
+  }
 
   environment {
     variables = {
