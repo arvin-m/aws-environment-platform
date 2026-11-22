@@ -1,6 +1,7 @@
 """envctl commands against the real API routes, state machine, and audit trail."""
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -13,6 +14,12 @@ from envplat_contracts.states import EnvironmentState
 
 PLAN_SHA = "a" * 64
 Run = Callable[..., Any]
+
+
+def _plain(output: str) -> str:
+    """Usage errors are boxed and coloured when the runner forces a terminal, as in CI."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    return " ".join(re.sub(r"[│╭╮╰╯─]", " ", text).split())
 
 
 def _json(output: str) -> Any:
@@ -139,7 +146,7 @@ def test_approve_outside_awaiting_approval_explains_the_state(run: Run) -> None:
 def test_json_without_yes_is_a_usage_error(run: Run, command: str) -> None:
     result = run("bob", command, "demo-0001", "--json")
     assert result.exit_code == 2
-    assert "--json needs --yes" in result.output
+    assert "--json needs --yes, since there is no prompt to answer" in _plain(result.output)
 
 
 def test_owner_withdraws_a_request(run: Run, store: Store, clock: Any) -> None:
