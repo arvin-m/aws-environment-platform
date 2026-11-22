@@ -18,7 +18,8 @@ flowchart TB
     tf --> env["Application environment<br/>API Gateway + Lambda + DynamoDB"]
     tf --> state[("S3<br/>state, plans")]
     gha -->|"OIDC role"| results[["SQS<br/>pipeline results"]]
-    results --> worker
+    results --> resultfn["Results Lambda"]
+    resultfn --> db
     worker --> db
     sched["EventBridge schedule"] --> recon["Reconciler Lambda<br/>expiry, stuck operations, drift"]
     recon --> db
@@ -126,6 +127,37 @@ The pipe forwards a table change only when the item carries `pending_operation_i
 message group is the environment ID and the deduplication ID is the operation ID. Messages carry
 identifiers only, so a worker always acts on the current item. Records the pipe cannot deliver
 move to `envplat-dispatch-failures`.
+
+`envplat-worker` takes one message at a time and starts the operation's workflow at most once:
+
+1. A message whose operation is no longer the environment's pending one is dropped.
+2. With provisioning disabled, a pending plan or apply is failed with that reason; destroys go ahead.
+3. A `DISPATCH#<operation>` item means the run was already started. Otherwise the workflow's
+   runs are searched for one named with the operation ID, which covers a dispatch whose response
+   was lost.
+4. Only then is the workflow dispatched, and the run ID GitHub returns is recorded in
+   `DISPATCH#<operation>`. That item is separate from the environment record, so recording a run
+   never produces another dispatch.
+
+GitHub rejections that a retry cannot fix (400, 404, 410, 422) fail the operation. Anything else
+returns the message to the queue, and after `work_max_receives` attempts it moves to
+`envplat-work-dlq.fifo`.
+
+The worker signs a JWT with the GitHub App's key, issued by the App's client ID, and exchanges it
+for an installation token that is reused until five minutes before it expires. The key is read
+from Secrets Manager; the App's client ID, installation ID, and repository are deploy-time
+settings.
+
+## Results
+
+`envplat-results` applies each message from `envplat-pipeline-results` through the same state
+machine as the API. A result is accepted only if its environment, operation ID, phase, and nonce
+match the pending operation; a repeat of an accepted result changes nothing. Anything else is
+recorded as a refused audit event and deleted, never retried. Messages that are not valid results
+are retried and then kept in `envplat-pipeline-results-dlq`.
+
+Workflows read the nonce from the event payload and mask it before any step runs, so it never
+appears in run logs.
 
 ## Provisioning switch
 
