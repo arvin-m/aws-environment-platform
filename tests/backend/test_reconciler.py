@@ -10,7 +10,13 @@ from types_boto3_dynamodb.client import DynamoDBClient
 
 from envplat_backend.github import GitHubError, Run, RunStatus
 from envplat_backend.identity import Caller, Role
-from envplat_backend.reconciler import Reconciler, S3Results, SqsWork
+from envplat_backend.reconciler import (
+    MAX_DESTROY_ATTEMPTS,
+    RETRY_DESTROY_AFTER,
+    Reconciler,
+    S3Results,
+    SqsWork,
+)
 from envplat_backend.service import EnvironmentService
 from envplat_backend.store import AuditEvent, Store
 from envplat_backend.worker import ResultHandler
@@ -20,6 +26,7 @@ from envplat_contracts.states import EnvironmentState, OperationKind, OperationS
 S = EnvironmentState
 ALICE = Caller("sub-alice", "alice", frozenset({Role.REQUESTER}))
 BOB = Caller("sub-bob", "bob", frozenset({Role.APPROVER}))
+OLGA = Caller("sub-olga", "olga", frozenset({Role.OPERATOR}))
 BUCKET = "state-bucket"
 PLAN_SHA = "a" * 64
 
@@ -216,15 +223,56 @@ def test_expired_failed_environment_is_destroyed(
     assert destroying is not None and destroying.state is S.DESTROYING
 
 
-def test_failed_destroy_is_left_for_an_operator(
-    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler
-) -> None:
+def _failed_destroy(service: EnvironmentService, store: Store, clock: Clock) -> Environment:
     _ready(service, store, clock)
     service.destroy(ALICE, "demo-0001")
-    failed = _finish(store, clock, "demo-0001", status="failed")
+    return _finish(store, clock, "demo-0001", status="failed")
+
+
+def test_failed_destroy_is_retried_after_a_wait(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler
+) -> None:
+    failed = _failed_destroy(service, store, clock)
+    clock.now += RETRY_DESTROY_AFTER - timedelta(seconds=1)
+    assert reconciler.run() == {"retry_waiting": 1}
+    assert store.get("demo-0001") == failed
+    clock.now += timedelta(seconds=1)
+    assert reconciler.run() == {"retried": 1}
+    retrying = store.get("demo-0001")
+    assert retrying is not None and retrying.operation is not None
+    assert retrying.state is S.DESTROYING
+    assert retrying.operation.kind is OperationKind.DESTROY
+    assert retrying.destroy_attempts == 2
+    [audit] = _audit(store, "retry-destroy")
+    assert (audit["actor"], audit["detail"]) == ("reconciler", retrying.operation.operation_id)
+
+
+def test_failed_destroy_is_left_for_an_operator_after_the_last_attempt(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler
+) -> None:
+    _failed_destroy(service, store, clock)
+    for _ in range(MAX_DESTROY_ATTEMPTS - 1):
+        clock.now += RETRY_DESTROY_AFTER
+        assert reconciler.run() == {"retried": 1}
+        _finish(store, clock, "demo-0001", status="failed")
+    exhausted = store.get("demo-0001")
+    assert exhausted is not None and exhausted.destroy_attempts == MAX_DESTROY_ATTEMPTS
     clock.now += timedelta(hours=3)
     assert reconciler.run() == {"needs_attention": 1}
-    assert store.get("demo-0001") == failed
+    assert store.get("demo-0001") == exhausted
+
+
+def test_operator_can_destroy_after_retries_run_out(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler
+) -> None:
+    _failed_destroy(service, store, clock)
+    for _ in range(MAX_DESTROY_ATTEMPTS - 1):
+        clock.now += RETRY_DESTROY_AFTER
+        reconciler.run()
+        _finish(store, clock, "demo-0001", status="failed")
+    service.destroy(OLGA, "demo-0001")
+    destroyed = _finish(store, clock, "demo-0001")
+    assert destroyed.state is S.DESTROYED and not destroyed.resources_may_exist
 
 
 def test_expiry_waits_for_an_operation_in_flight(

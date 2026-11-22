@@ -1,4 +1,4 @@
-"""Scheduled sweep: expire environments, re-drive undispatched work, and repair lost results."""
+"""Scheduled sweep: expire environments, retry failed destroys, re-drive work, repair results."""
 
 from __future__ import annotations
 
@@ -37,10 +37,13 @@ from envplat_contracts.transitions import (
 STUCK_AFTER = timedelta(minutes=15)
 # A finished run normally reports within seconds; after this, its result is treated as lost.
 RESULT_GRACE = timedelta(minutes=5)
+# A failed destroy is retried until this many have run, then left for an operator.
+MAX_DESTROY_ATTEMPTS = 3
+RETRY_DESTROY_AFTER = timedelta(minutes=30)
 RECONCILER = "reconciler"
 
 _S = EnvironmentState
-EXPIRING = (_S.READY, _S.FAILED, _S.AWAITING_APPROVAL)
+EXPIRING = (_S.READY, _S.AWAITING_APPROVAL)
 IN_FLIGHT = (_S.PLANNING, _S.PROVISIONING, _S.DESTROYING)
 
 logger = logging.getLogger(__name__)
@@ -106,6 +109,7 @@ class Reconciler:
         """Sweep once; one environment's failure never stops the others."""
         counts: Counter[str] = Counter()
         sweeps = [(state, self._expire) for state in EXPIRING]
+        sweeps += [(_S.FAILED, self._check_failed)]
         sweeps += [(state, self._check_in_flight) for state in IN_FLIGHT]
         for state, check in sweeps:
             for environment in self._store.all_in_state(state):
@@ -145,10 +149,6 @@ class Reconciler:
     def _expire(self, environment: Environment) -> str | None:
         if environment.request.expires_at > self._clock():
             return None
-        failed = environment.operation
-        if environment.state is _S.FAILED and failed and failed.kind is OperationKind.DESTROY:
-            # Retrying a failed destroy every sweep would loop; an operator decides.
-            return "needs_attention"
         if environment.state is _S.AWAITING_APPROVAL and not environment.resources_may_exist:
             self._write(
                 environment, Reject(actor=RECONCILER), "expire", "allowed", "nothing deployed"
@@ -160,6 +160,22 @@ class Reconciler:
         )
         self._write(environment, event, "expire", "allowed", operation_id)
         return "expired"
+
+    def _check_failed(self, environment: Environment) -> str | None:
+        operation = environment.operation
+        if operation is None or operation.kind is not OperationKind.DESTROY:
+            return self._expire(environment)
+        if environment.destroy_attempts >= MAX_DESTROY_ATTEMPTS:
+            return "needs_attention"
+        failed_at = operation.finished_at or operation.started_at
+        if self._clock() - failed_at < RETRY_DESTROY_AFTER:
+            return "retry_waiting"
+        operation_id = f"op-{uuid.uuid4().hex}"
+        event = StartDestroy(
+            operation_id=operation_id, nonce=secrets.token_urlsafe(32), reason="retry"
+        )
+        self._write(environment, event, "retry-destroy", "allowed", operation_id)
+        return "retried"
 
     def _check_in_flight(self, environment: Environment) -> str | None:
         operation = environment.operation

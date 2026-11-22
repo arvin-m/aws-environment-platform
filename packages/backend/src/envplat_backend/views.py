@@ -37,6 +37,7 @@ class EnvironmentView(Contract):
     approval: Approval | None
     outputs: dict[str, Any]
     resources_may_exist: bool
+    destroy_attempts: int
     created_at: AwareDatetime
     updated_at: AwareDatetime
 

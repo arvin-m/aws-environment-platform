@@ -60,3 +60,30 @@ def test_nested_outputs_get_one_row_per_entry() -> None:
         ("Output inventory.api_id", "abc123"),
         ("Output inventory.table_arn", "arn:aws:dynamodb:x"),
     ]
+
+
+def test_detail_shows_destroy_attempts() -> None:
+    env = {
+        "environment_id": "demo-0001",
+        "state": "FAILED",
+        "request": {
+            "request_id": "req-0001",
+            "owner": "sub-alice",
+            "template": "orders-api",
+            "template_version": "1.1.0",
+            "size": "small",
+            "expires_at": "2026-11-20T16:00:00+00:00",
+        },
+        "request_revision": 1,
+        "operation": None,
+        "plan": None,
+        "approval": None,
+        "resources_may_exist": True,
+        "destroy_attempts": 3,
+        "outputs": {},
+        "created_at": "2026-11-20T12:00:00+00:00",
+        "updated_at": "2026-11-20T13:00:00+00:00",
+    }
+    lines = _text(render.environment(env, detail=True)).splitlines()
+    [row] = [line for line in lines if "Destroy attempts" in line]
+    assert row.split() == ["Destroy", "attempts", "3"]

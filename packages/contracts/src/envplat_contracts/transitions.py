@@ -62,7 +62,7 @@ class Reject(Contract):
 class StartDestroy(Contract):
     operation_id: OperationId
     nonce: Nonce
-    reason: Literal["requested", "expired", "cleanup"]
+    reason: Literal["requested", "expired", "cleanup", "retry"]
 
 
 class ResultReceived(Contract):
@@ -96,7 +96,13 @@ def apply_event(
             return _move(environment, _S.DESTROYED, now, plan=None, approval=None)
         case StartDestroy():
             operation = _new_operation(event.operation_id, event.nonce, OperationKind.DESTROY, now)
-            return _move(environment, _S.DESTROYING, now, operation=operation)
+            return _move(
+                environment,
+                _S.DESTROYING,
+                now,
+                operation=operation,
+                destroy_attempts=_after_destroy(environment) + 1,
+            )
         case ResultReceived():
             return _receive(environment, event.result, now)
         case OperationFailed():
@@ -207,6 +213,14 @@ def _operation_failed(
         update={"status": OperationStatus.FAILED, "finished_at": now, "error": event.reason}
     )
     return _move(environment, _S.FAILED, now, operation=finished)
+
+
+def _after_destroy(environment: Environment) -> int:
+    """Return how many destroys ran since the last other operation."""
+    previous = environment.operation
+    if previous is not None and previous.kind is OperationKind.DESTROY:
+        return environment.destroy_attempts
+    return 0
 
 
 def _new_operation(operation_id: str, nonce: str, kind: OperationKind, now: datetime) -> Operation:

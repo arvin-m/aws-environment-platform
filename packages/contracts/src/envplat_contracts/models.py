@@ -76,6 +76,8 @@ class Environment(Contract):
     outputs: dict[str, Any] = {}
     # Set once an apply starts and cleared only by a verified destroy.
     resources_may_exist: bool = False
+    # Destroys started since the last other operation; bounds automatic retries.
+    destroy_attempts: int = 0
     created_at: AwareDatetime
     updated_at: AwareDatetime
 
