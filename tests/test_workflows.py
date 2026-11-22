@@ -53,3 +53,9 @@ def test_nonce_never_reaches_a_printed_environment(workflow: Path) -> None:
     assert "inputs.nonce" not in text
     if re.search(r"^\s+nonce:\s*$", text, re.M):
         assert ".github/scripts/load-nonce.sh" in text
+
+
+def test_job_environment_takes_no_settings_from_plain_variables() -> None:
+    # Step logs print the job environment; only secrets are masked there.
+    for workflow in WORKFLOWS:
+        assert not re.findall(r"^\s+\w+: \$\{\{ vars\.(?!AWS_REGION\b)", workflow.read_text(), re.M)
