@@ -74,3 +74,30 @@ variable "api_rate_limit" {
   type        = number
   default     = 10
 }
+
+variable "github_app_client_id" {
+  description = "Client ID of the GitHub App that dispatches workflows."
+  type        = string
+}
+
+variable "github_installation_id" {
+  description = "Installation of the GitHub App on the repository."
+  type        = string
+}
+
+variable "github_repository" {
+  description = "Repository whose workflows are dispatched, as owner/name."
+  type        = string
+}
+
+variable "worker_timeout_seconds" {
+  description = "Dispatcher timeout; the work queue's visibility timeout must be at least six times this."
+  type        = number
+  default     = 30
+}
+
+variable "results_timeout_seconds" {
+  description = "Results handler timeout; the results queue's visibility timeout must be at least six times this."
+  type        = number
+  default     = 10
+}

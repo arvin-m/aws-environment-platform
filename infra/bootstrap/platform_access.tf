@@ -5,6 +5,7 @@ locals {
   control_table     = "arn:aws:dynamodb:${local.arn_prefix}:table/envplat-control"
   platform_queues   = "arn:aws:sqs:${local.arn_prefix}:envplat-*"
   platform_function = "arn:aws:lambda:${local.arn_prefix}:function:envplat-*"
+  queue_triggers    = "arn:aws:lambda:${local.arn_prefix}:event-source-mapping:*"
   platform_lambda_logs = [
     "arn:aws:logs:${local.arn_prefix}:log-group:/aws/lambda/envplat-*",
     "arn:aws:logs:${local.arn_prefix}:log-group:/aws/lambda/envplat-*:*",
@@ -103,6 +104,45 @@ data "aws_iam_policy_document" "apply_platform" {
     sid       = "Functions"
     actions   = ["lambda:*"]
     resources = [local.platform_function]
+  }
+
+  # Queue triggers have generated IDs, so the function they invoke is the scope.
+  statement {
+    sid       = "CreateQueueTriggers"
+    actions   = ["lambda:CreateEventSourceMapping"]
+    resources = ["*"]
+    condition {
+      test     = "ArnLike"
+      variable = "lambda:FunctionArn"
+      values   = [local.platform_function]
+    }
+  }
+
+  statement {
+    sid = "ManageQueueTriggers"
+    actions = [
+      "lambda:DeleteEventSourceMapping",
+      "lambda:GetEventSourceMapping",
+      "lambda:UpdateEventSourceMapping",
+    ]
+    resources = [local.queue_triggers]
+    condition {
+      test     = "ArnLike"
+      variable = "lambda:FunctionArn"
+      values   = [local.platform_function]
+    }
+  }
+
+  statement {
+    sid       = "TagQueueTriggers"
+    actions   = ["lambda:ListTags", "lambda:TagResource", "lambda:UntagResource"]
+    resources = [local.queue_triggers]
+  }
+
+  statement {
+    sid       = "ListQueueTriggers"
+    actions   = ["lambda:ListEventSourceMappings"]
+    resources = ["*"]
   }
 
   statement {
@@ -287,6 +327,22 @@ data "aws_iam_policy_document" "apply_platform" {
     sid       = "ReadLoginDomains"
     actions   = ["cognito-idp:DescribeUserPoolDomain"]
     resources = ["*"]
+  }
+
+  statement {
+    sid    = "DenyEnvironmentQueueTriggers"
+    effect = "Deny"
+    actions = [
+      "lambda:CreateEventSourceMapping",
+      "lambda:DeleteEventSourceMapping",
+      "lambda:UpdateEventSourceMapping",
+    ]
+    resources = ["*"]
+    condition {
+      test     = "ArnLike"
+      variable = "lambda:FunctionArn"
+      values   = [local.env_functions]
+    }
   }
 
   statement {

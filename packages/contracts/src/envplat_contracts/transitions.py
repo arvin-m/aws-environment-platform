@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hmac
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
+
+from pydantic import Field
 
 from envplat_contracts.errors import (
     ApprovalExpiredError,
@@ -67,7 +69,12 @@ class ResultReceived(Contract):
     result: PipelineResult
 
 
-Event = StartPlan | Approve | Reject | StartDestroy | ResultReceived
+class DispatchFailed(Contract):
+    operation_id: OperationId
+    reason: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+Event = StartPlan | Approve | Reject | StartDestroy | ResultReceived | DispatchFailed
 
 
 def apply_event(
@@ -92,6 +99,8 @@ def apply_event(
             return _move(environment, _S.DESTROYING, now, operation=operation)
         case ResultReceived():
             return _receive(environment, event.result, now)
+        case DispatchFailed():
+            return _dispatch_failed(environment, event, now)
 
 
 def _start_plan(environment: Environment, event: StartPlan, now: datetime) -> Environment:
@@ -182,6 +191,20 @@ def _receive(environment: Environment, result: PipelineResult, now: datetime) ->
                 outputs={},
                 resources_may_exist=False,
             )
+
+
+def _dispatch_failed(environment: Environment, event: DispatchFailed, now: datetime) -> Environment:
+    operation = environment.operation
+    if (
+        operation is None
+        or operation.operation_id != event.operation_id
+        or operation.status is not OperationStatus.PENDING
+    ):
+        raise StaleResultError("dispatch failure does not belong to a pending operation")
+    finished = operation.model_copy(
+        update={"status": OperationStatus.FAILED, "finished_at": now, "error": event.reason}
+    )
+    return _move(environment, _S.FAILED, now, operation=finished)
 
 
 def _new_operation(operation_id: str, nonce: str, kind: OperationKind, now: datetime) -> Operation:

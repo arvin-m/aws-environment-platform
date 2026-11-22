@@ -1,7 +1,10 @@
 """Security properties of the control-plane Terraform."""
 
+import importlib
 import re
 from pathlib import Path
+
+import pytest
 
 from envplat_backend import store
 from envplat_contracts.models import Environment
@@ -82,3 +85,34 @@ def test_pipe_filter_uses_the_attributes_the_store_writes() -> None:
     item = store._environment_item(environment)
     for attribute in [*re.findall(r"NewImage\.(\w+)\.S", SOURCE), "pending_operation_id"]:
         assert attribute in item, attribute
+
+
+def _variable_default(name: str) -> int:
+    match = re.search(rf'variable "{name}" \{{.*?default\s*=\s*(\d+)', SOURCE, re.S)
+    assert match, name
+    return int(match.group(1))
+
+
+def test_handlers_named_in_terraform_exist() -> None:
+    handlers = re.findall(r'handler\s*=\s*"([\w.]+)"', SOURCE)
+    assert len(handlers) == 3
+    for handler in handlers:
+        module, _, name = handler.rpartition(".")
+        assert callable(getattr(importlib.import_module(module), name)), handler
+
+
+def _queue_visibility(queue: str) -> int:
+    block = re.search(rf'resource "aws_sqs_queue" "{queue}" \{{(.*?)\n\}}', SOURCE, re.S)
+    assert block, queue
+    value = re.search(r"visibility_timeout_seconds\s*=\s*(\S+)", block.group(1))
+    assert value, queue
+    raw = value.group(1)
+    return _variable_default(raw.removeprefix("var.")) if raw.startswith("var.") else int(raw)
+
+
+@pytest.mark.parametrize(
+    ("queue", "timeout"),
+    [("work", "worker_timeout_seconds"), ("results", "results_timeout_seconds")],
+)
+def test_queues_outlast_six_function_timeouts(queue: str, timeout: str) -> None:
+    assert _queue_visibility(queue) >= 6 * _variable_default(timeout)

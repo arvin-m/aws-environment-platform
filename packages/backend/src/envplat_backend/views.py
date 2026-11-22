@@ -23,6 +23,7 @@ class OperationView(Contract):
     started_at: AwareDatetime
     finished_at: AwareDatetime | None
     run_id: str | None
+    error: str | None
 
 
 class EnvironmentView(Contract):
