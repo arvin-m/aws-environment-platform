@@ -45,6 +45,7 @@ class Operation(Contract):
     started_at: AwareDatetime
     finished_at: AwareDatetime | None = None
     run_id: str | None = None
+    error: str | None = None
 
 
 class Plan(Contract):

@@ -24,6 +24,7 @@ from envplat_contracts.models import (
 from envplat_contracts.states import TRANSITIONS, EnvironmentState, OperationStatus
 from envplat_contracts.transitions import (
     Approve,
+    DispatchFailed,
     Event,
     Reject,
     ResultReceived,
@@ -305,3 +306,28 @@ def test_plan_result_without_required_outputs_is_rejected() -> None:
     planning = environment_in(S.PLANNING)
     with pytest.raises(ValueError, match="bundle_sha256"):
         _step(planning, _result(planning, outputs={"changes": {}}))
+
+
+@pytest.mark.parametrize("source", [S.PLANNING, S.PROVISIONING, S.DESTROYING])
+def test_dispatch_failure_fails_the_pending_operation(source: EnvironmentState) -> None:
+    env = environment_in(source)
+    assert env.operation is not None
+    failed = _step(env, DispatchFailed(operation_id=env.operation.operation_id, reason="refused"))
+    assert failed.state is S.FAILED
+    assert failed.operation is not None
+    assert (failed.operation.status, failed.operation.error) == (OperationStatus.FAILED, "refused")
+    assert failed.resources_may_exist is env.resources_may_exist
+
+
+def test_dispatch_failure_for_another_operation_is_stale() -> None:
+    env = environment_in(S.PLANNING)
+    with pytest.raises(StaleResultError):
+        _step(env, DispatchFailed(operation_id="op-old", reason="refused"))
+
+
+def test_dispatch_failure_after_the_result_is_stale() -> None:
+    planning = environment_in(S.PLANNING)
+    assert planning.operation is not None
+    awaiting = _step(planning, _result(planning))
+    with pytest.raises(StaleResultError):
+        _step(awaiting, DispatchFailed(operation_id=planning.operation.operation_id, reason="x"))
