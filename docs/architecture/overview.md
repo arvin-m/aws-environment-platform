@@ -61,13 +61,13 @@ loses the race is rejected, not merged.
 
 | Concern | Mechanism |
 |---|---|
-| Request recorded but never dispatched | The state change and its pending operation are one DynamoDB write; the stream produced by that write is the dispatch. |
+| Request recorded but never dispatched | The state change and its pending operation are one DynamoDB write; the stream produced by that write is the dispatch. An operation still undispatched after 15 minutes is queued again by the reconciler. |
 | Concurrent operations on one environment | FIFO message group per environment, plus version-checked writes as the guarantee. |
 | Duplicate delivery | Each operation has an ID; a worker that finds the operation already started resumes it instead of dispatching again. |
 | Dispatch response lost | Each run is named with its operation ID, so the existing run is found before dispatching again. |
-| Pipeline result lost | The reconciler polls GitHub for runs that have not reported and repairs recorded state. |
+| Pipeline result lost | Each result is stored in the state bucket before it is sent. The reconciler finds finished runs that never reported and applies the stored result, or fails the operation if none exists. |
 | Stale or replayed result | Results carry the operation ID and a one-time token; anything not matching the current operation is rejected. |
-| Expiry overlaps deployment | Expiry enqueues a destroy in the same message group, so it runs after the deployment settles. |
+| Expiry overlaps deployment | The reconciler starts the expiry destroy only once no operation is in flight, so it never races a deployment. |
 | Resources changed outside the platform | The reconciler runs a refresh-only plan and reports drift without applying changes. |
 
 ## Trust boundaries
@@ -159,6 +159,21 @@ are retried and then kept in `envplat-pipeline-results-dlq`.
 
 Workflows read the nonce from the event payload and mask it before any step runs, so it never
 appears in run logs.
+
+## Reconciler
+
+`envplat-reconciler` runs every 10 minutes and acts only through the state machine, recording each
+change as an audit event with actor `reconciler`.
+
+| Finds | Does |
+|---|---|
+| `READY` or `FAILED` past `expires_at` | Starts a destroy with reason `expired`; it runs through the worker and the destroy workflow like any other. |
+| `AWAITING_APPROVAL` past `expires_at` | Closes it as `DESTROYED` when nothing was deployed; destroys it when an earlier apply may have left resources. |
+| `FAILED` after a failed destroy, past `expires_at` | Nothing. Repeating a failing destroy every sweep would loop, so an operator decides. |
+| A pending operation with no dispatch record after 15 minutes | Sends its work message again; the worker ignores duplicates. |
+| A pending operation whose run finished more than 5 minutes ago | Reads `results/<environment>/<operation>.json` from the state bucket and applies it with the same checks as a delivered result. Without a stored result, fails the operation with the run's conclusion; a failed apply keeps `resources may exist`, so a destroy is still required. |
+
+A result that arrives after the reconciler has failed its operation is refused as stale.
 
 ## Provisioning switch
 

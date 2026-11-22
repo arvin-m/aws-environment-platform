@@ -11,8 +11,11 @@ endpoint, a shared secret, and a replay window.
   through OIDC. No public endpoint exists for results.
 - Each dispatch carries an operation ID and a one-time token. A result is accepted only if both
   match the operation currently recorded for the environment.
-- The reconciler queries GitHub for runs that have not reported.
+- Workflows also store each result under `results/` in the state bucket before sending it. The
+  reconciler queries GitHub for runs that finished without reporting, and applies the stored
+  result through the same checks.
 
 ## Consequences
 - Authentication of results is IAM, with nothing to rotate.
 - Stale and replayed results are rejected by the same check.
+- A lost message does not lose a successful run's outputs.
