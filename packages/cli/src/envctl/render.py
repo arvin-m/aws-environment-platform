@@ -39,6 +39,17 @@ def operation_line(operation: dict[str, Any] | None) -> str:
     return line
 
 
+def output_rows(outputs: dict[str, Any]) -> list[tuple[str, str]]:
+    """One row per output; a mapping such as the inventory gets one row per entry."""
+    rows = []
+    for key, value in sorted(outputs.items()):
+        if isinstance(value, dict):
+            rows += [(f"Output {key}.{name}", str(item)) for name, item in sorted(value.items())]
+        else:
+            rows.append((f"Output {key}", str(value)))
+    return rows
+
+
 def plan_rows(plan: dict[str, Any] | None) -> list[tuple[str, str]]:
     if not plan:
         return [("Plan", "-")]
@@ -80,7 +91,7 @@ def environment(env: dict[str, Any], *, detail: bool = False) -> Table:
             ("Created", _time(env["created_at"])),
             ("Updated", _time(env["updated_at"])),
         ]
-        rows += [(f"Output {key}", str(value)) for key, value in sorted(env["outputs"].items())]
+        rows += output_rows(env["outputs"])
     for name, value in rows:
         table.add_row(name, value if name == "State" else escape(value))
     return table
