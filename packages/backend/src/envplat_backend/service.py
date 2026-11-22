@@ -16,6 +16,7 @@ from envplat_backend.errors import (
     DecisionError,
     NotFoundError,
     ProvisioningDisabledError,
+    describe,
 )
 from envplat_backend.identity import Caller, Role
 from envplat_backend.store import AuditEvent, Store
@@ -50,7 +51,12 @@ class EnvironmentService:
     ) -> None:
         self._store.audit(
             AuditEvent(
-                environment_id, caller.subject, action, "refused", str(error)[:500], self._clock()
+                environment_id,
+                caller.subject,
+                action,
+                "refused",
+                describe(error)[:500],
+                self._clock(),
             )
         )
 

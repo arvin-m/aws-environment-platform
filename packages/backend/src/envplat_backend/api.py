@@ -18,6 +18,7 @@ from envplat_backend.errors import (
     ForbiddenError,
     NotFoundError,
     ProvisioningDisabledError,
+    describe,
 )
 from envplat_backend.identity import Caller, caller_from_claims
 from envplat_backend.service import EnvironmentService
@@ -100,7 +101,9 @@ async def _decision_error(_request: Request, error: Exception) -> JSONResponse:
 
 @app.exception_handler(ValidationError)
 async def _validation_error(_request: Request, error: ValidationError) -> JSONResponse:
-    return JSONResponse(status_code=422, content={"error": "invalid request", "detail": str(error)})
+    return JSONResponse(
+        status_code=422, content={"error": "invalid request", "detail": describe(error)}
+    )
 
 
 @cache
