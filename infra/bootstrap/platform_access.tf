@@ -16,6 +16,7 @@ locals {
   ]
   platform_roles   = "arn:aws:iam::${local.account_id}:role/envplat/platform/*"
   platform_pipes   = "arn:aws:pipes:${local.arn_prefix}:pipe/envplat-*"
+  platform_rules   = "arn:aws:events:${local.arn_prefix}:rule/envplat-*"
   platform_secrets = "arn:aws:secretsmanager:${local.arn_prefix}:secret:envplat-*"
   user_pools       = "arn:aws:cognito-idp:${local.arn_prefix}:userpool/*"
 }
@@ -64,6 +65,24 @@ data "aws_iam_policy_document" "platform_boundary" {
     sid       = "ReadIntegrationSecrets"
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [local.platform_secrets]
+  }
+
+  statement {
+    sid       = "ReadPipelineResults"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.state.arn}/results/*"]
+  }
+
+  # Lets a missing result read as NoSuchKey rather than AccessDenied.
+  statement {
+    sid       = "ListPipelineResults"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.state.arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["results/*"]
+    }
   }
 
   statement {
@@ -165,6 +184,22 @@ data "aws_iam_policy_document" "apply_platform" {
       "logs:UpdateLogDelivery",
     ]
     resources = ["*"]
+  }
+
+  statement {
+    sid = "Schedules"
+    actions = [
+      "events:DeleteRule",
+      "events:DescribeRule",
+      "events:ListTagsForResource",
+      "events:ListTargetsByRule",
+      "events:PutRule",
+      "events:PutTargets",
+      "events:RemoveTargets",
+      "events:TagResource",
+      "events:UntagResource",
+    ]
+    resources = [local.platform_rules]
   }
 
   statement {

@@ -95,7 +95,7 @@ def _variable_default(name: str) -> int:
 
 def test_handlers_named_in_terraform_exist() -> None:
     handlers = re.findall(r'handler\s*=\s*"([\w.]+)"', SOURCE)
-    assert len(handlers) == 3
+    assert len(handlers) == 4
     for handler in handlers:
         module, _, name = handler.rpartition(".")
         assert callable(getattr(importlib.import_module(module), name)), handler
@@ -118,8 +118,14 @@ def test_queues_outlast_six_function_timeouts(queue: str, timeout: str) -> None:
     assert _queue_visibility(queue) >= 6 * _variable_default(timeout)
 
 
-def test_github_app_settings_stay_out_of_plan_output() -> None:
-    blocks = re.findall(r'variable "(github_\w+)" \{(.*?)\n\}', SOURCE, re.S)
-    assert len(blocks) == 3
-    for name, body in blocks:
+def test_identifying_settings_stay_out_of_plan_output() -> None:
+    # The state bucket name includes the account ID; the app settings identify the installation.
+    blocks = dict(re.findall(r'variable "(github_\w+|state_bucket)" \{(.*?)\n\}', SOURCE, re.S))
+    assert set(blocks) == {
+        "github_app_client_id",
+        "github_installation_id",
+        "github_repository",
+        "state_bucket",
+    }
+    for name, body in blocks.items():
         assert re.search(r"sensitive\s*=\s*true", body), name

@@ -104,3 +104,15 @@ variable "results_timeout_seconds" {
   type        = number
   default     = 10
 }
+
+variable "state_bucket" {
+  description = "State bucket holding stored pipeline results; its name includes the account ID."
+  type        = string
+  sensitive   = true
+}
+
+variable "reconcile_schedule" {
+  description = "How often the reconciler sweeps."
+  type        = string
+  default     = "rate(10 minutes)"
+}
