@@ -73,3 +73,11 @@ def test_apply_fetches_the_bundle_the_plan_stored() -> None:
     assert stored == ["sha"]
     assert fetched == ["BUNDLE_SHA256"]
     assert re.search(r"sha=\$\(sha256sum \"\$bundle\"", (workflows / "plan.yml").read_text())
+
+
+def test_results_are_stored_before_they_are_sent() -> None:
+    # The reconciler can only restore a lost message from a copy written first.
+    script = (GITHUB / "scripts" / "report-result.sh").read_text()
+    stored = script.find('"s3://$STATE_BUCKET/results/$ENVIRONMENT_ID/$OPERATION_ID.json"')
+    sent = script.find("aws sqs send-message")
+    assert 0 <= stored < sent

@@ -69,12 +69,12 @@ class ResultReceived(Contract):
     result: PipelineResult
 
 
-class DispatchFailed(Contract):
+class OperationFailed(Contract):
     operation_id: OperationId
     reason: Annotated[str, Field(min_length=1, max_length=500)]
 
 
-Event = StartPlan | Approve | Reject | StartDestroy | ResultReceived | DispatchFailed
+Event = StartPlan | Approve | Reject | StartDestroy | ResultReceived | OperationFailed
 
 
 def apply_event(
@@ -99,8 +99,8 @@ def apply_event(
             return _move(environment, _S.DESTROYING, now, operation=operation)
         case ResultReceived():
             return _receive(environment, event.result, now)
-        case DispatchFailed():
-            return _dispatch_failed(environment, event, now)
+        case OperationFailed():
+            return _operation_failed(environment, event, now)
 
 
 def _start_plan(environment: Environment, event: StartPlan, now: datetime) -> Environment:
@@ -193,14 +193,16 @@ def _receive(environment: Environment, result: PipelineResult, now: datetime) ->
             )
 
 
-def _dispatch_failed(environment: Environment, event: DispatchFailed, now: datetime) -> Environment:
+def _operation_failed(
+    environment: Environment, event: OperationFailed, now: datetime
+) -> Environment:
     operation = environment.operation
     if (
         operation is None
         or operation.operation_id != event.operation_id
         or operation.status is not OperationStatus.PENDING
     ):
-        raise StaleResultError("dispatch failure does not belong to a pending operation")
+        raise StaleResultError("failure does not belong to a pending operation")
     finished = operation.model_copy(
         update={"status": OperationStatus.FAILED, "finished_at": now, "error": event.reason}
     )

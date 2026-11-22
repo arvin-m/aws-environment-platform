@@ -39,6 +39,13 @@ class Run:
     url: str
 
 
+@dataclass(frozen=True)
+class RunStatus:
+    completed: bool
+    conclusion: str | None
+    updated_at: datetime
+
+
 class Transport(Protocol):
     def __call__(
         self, method: str, url: str, headers: dict[str, str], body: bytes | None
@@ -60,6 +67,12 @@ class WorkflowRuns(Protocol):
     def find(self, workflow: str, operation_id: str, since: datetime) -> Run | None: ...
 
     def dispatch(self, workflow: str, ref: str, inputs: dict[str, str]) -> Run | None: ...
+
+
+class RunLookup(Protocol):
+    def find(self, workflow: str, operation_id: str, since: datetime) -> Run | None: ...
+
+    def status(self, run_id: str) -> RunStatus: ...
 
 
 class GitHubApp:
@@ -144,6 +157,15 @@ class GitHubRuns:
         if "workflow_run_id" not in data:
             return None
         return Run(str(data["workflow_run_id"]), data.get("html_url", ""))
+
+    def status(self, run_id: str) -> RunStatus:
+        status, body = self._call("GET", f"/actions/runs/{run_id}")
+        run = _parse(status, body, expected=200)
+        return RunStatus(
+            completed=run["status"] == "completed",
+            conclusion=run.get("conclusion"),
+            updated_at=datetime.fromisoformat(run["updated_at"]),
+        )
 
 
 def _headers(token: str) -> dict[str, str]:
