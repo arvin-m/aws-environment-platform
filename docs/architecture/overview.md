@@ -42,6 +42,7 @@ stateDiagram-v2
     PROVISIONING --> READY: applied and health check passed
     READY --> DESTROYING: expiry or authorized destroy
     AWAITING_APPROVAL --> DESTROYED: rejected or withdrawn
+    AWAITING_APPROVAL --> DESTROYING: destroy after a failed apply
     DESTROYING --> DESTROYED: resources verified removed
     PLANNING --> FAILED
     PROVISIONING --> FAILED

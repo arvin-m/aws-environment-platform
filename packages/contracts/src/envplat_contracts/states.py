@@ -34,7 +34,7 @@ _S = EnvironmentState
 TRANSITIONS: Mapping[EnvironmentState, frozenset[EnvironmentState]] = {
     _S.REQUESTED: frozenset({_S.PLANNING}),
     _S.PLANNING: frozenset({_S.AWAITING_APPROVAL, _S.FAILED}),
-    _S.AWAITING_APPROVAL: frozenset({_S.PLANNING, _S.PROVISIONING, _S.DESTROYED}),
+    _S.AWAITING_APPROVAL: frozenset({_S.PLANNING, _S.PROVISIONING, _S.DESTROYING, _S.DESTROYED}),
     _S.PROVISIONING: frozenset({_S.READY, _S.FAILED}),
     _S.READY: frozenset({_S.DESTROYING}),
     _S.DESTROYING: frozenset({_S.DESTROYED, _S.FAILED}),
