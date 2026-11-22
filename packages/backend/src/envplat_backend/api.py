@@ -43,17 +43,21 @@ class Health(Contract):
     status: Literal["ok"]
 
 
+# Allowed values are checked by the service, which records every refusal.
+Name = Annotated[str, Field(min_length=1, max_length=64)]
+
+
 class CreateEnvironment(Contract):
     environment_id: EnvironmentId
     request_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9-]{1,64}$")]
-    template: str
-    template_version: str
-    size: Literal["small", "medium"]
+    template: Name
+    template_version: Name
+    size: Name
     expires_at: AwareDatetime
 
 
 class Revision(Contract):
-    size: Literal["small", "medium"] | None = None
+    size: Name | None = None
     expires_at: AwareDatetime | None = None
 
 

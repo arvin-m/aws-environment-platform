@@ -49,7 +49,9 @@ class EnvironmentService:
         self, caller: Caller, environment_id: str | None, action: str, error: Exception
     ) -> None:
         self._store.audit(
-            AuditEvent(environment_id, caller.subject, action, "refused", str(error), self._clock())
+            AuditEvent(
+                environment_id, caller.subject, action, "refused", str(error)[:500], self._clock()
+            )
         )
 
     def _load(self, environment_id: str) -> Environment:
