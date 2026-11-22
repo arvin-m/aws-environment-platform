@@ -20,7 +20,7 @@ from envplat_backend.store import AuditEvent, Store
 from envplat_contracts.errors import ContractError
 from envplat_contracts.models import Environment, Operation, PipelineResult
 from envplat_contracts.states import OperationKind, OperationStatus
-from envplat_contracts.transitions import DispatchFailed, ResultReceived, apply_event
+from envplat_contracts.transitions import OperationFailed, ResultReceived, apply_event
 
 WORKFLOWS = {
     OperationKind.PLAN: "plan.yml",
@@ -113,7 +113,7 @@ class Dispatcher:
     def _fail(self, environment: Environment, operation: Operation, reason: str) -> None:
         now = self._clock()
         updated = apply_event(
-            environment, DispatchFailed(operation_id=operation.operation_id, reason=reason), now
+            environment, OperationFailed(operation_id=operation.operation_id, reason=reason), now
         )
         self._store.replace(
             updated,
