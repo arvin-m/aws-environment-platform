@@ -46,6 +46,7 @@ class FakeRuns:
         self.found: dict[str, Run] = {}
         self.statuses: dict[str, RunStatus] = {}
         self.failing: set[str] = set()
+        self.deleted: set[str] = set()
 
     def find(self, workflow: str, operation_id: str, since: datetime) -> Run | None:
         return self.found.get(operation_id)
@@ -53,6 +54,8 @@ class FakeRuns:
     def status(self, run_id: str) -> RunStatus:
         if run_id in self.failing:
             raise GitHubError(502, "Bad gateway")
+        if run_id in self.deleted:
+            raise GitHubError(404, "Not Found")
         return self.statuses[run_id]
 
 
@@ -513,3 +516,16 @@ def test_checked_environments_are_logged_with_their_ids(
         "demo-0001",
         ready.operation.operation_id,
     )
+
+
+def test_deleted_run_fails_its_operation_instead_of_erroring(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler, runs: FakeRuns
+) -> None:
+    planning = _request(service, clock)
+    _dispatched(store, clock, planning)
+    runs.deleted.add("70")
+    assert reconciler.run() == {"failed": 1}
+    failed = store.get("demo-0001")
+    assert failed is not None and failed.state is S.FAILED
+    assert failed.operation is not None and failed.operation.error is not None
+    assert "run 70 finished (deleted)" in failed.operation.error
