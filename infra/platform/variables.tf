@@ -78,16 +78,19 @@ variable "api_rate_limit" {
 variable "github_app_client_id" {
   description = "Client ID of the GitHub App that dispatches workflows."
   type        = string
+  sensitive   = true
 }
 
 variable "github_installation_id" {
   description = "Installation of the GitHub App on the repository."
   type        = string
+  sensitive   = true
 }
 
 variable "github_repository" {
   description = "Repository whose workflows are dispatched, as owner/name."
   type        = string
+  sensitive   = true
 }
 
 variable "worker_timeout_seconds" {

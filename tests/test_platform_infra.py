@@ -116,3 +116,10 @@ def _queue_visibility(queue: str) -> int:
 )
 def test_queues_outlast_six_function_timeouts(queue: str, timeout: str) -> None:
     assert _queue_visibility(queue) >= 6 * _variable_default(timeout)
+
+
+def test_github_app_settings_stay_out_of_plan_output() -> None:
+    blocks = re.findall(r'variable "(github_\w+)" \{(.*?)\n\}', SOURCE, re.S)
+    assert len(blocks) == 3
+    for name, body in blocks:
+        assert re.search(r"sensitive\s*=\s*true", body), name
