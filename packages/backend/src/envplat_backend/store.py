@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import uuid
 from collections.abc import Iterator
@@ -10,6 +11,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from envplat_backend.errors import ConflictError
+from envplat_backend.github import Run
 from envplat_contracts.models import Environment
 from envplat_contracts.states import EnvironmentState, OperationStatus
 
@@ -34,6 +36,11 @@ class AuditEvent:
 
 def _env_key(environment_id: str) -> dict[str, Any]:
     return {"pk": {"S": f"ENV#{environment_id}"}, "sk": {"S": "META"}}
+
+
+def _dispatch_key(environment_id: str, operation_id: str) -> dict[str, Any]:
+    # Kept apart from META so recording a run never re-triggers the dispatch pipe.
+    return {"pk": {"S": f"ENV#{environment_id}"}, "sk": {"S": f"DISPATCH#{operation_id}"}}
 
 
 def _environment_item(environment: Environment) -> dict[str, Any]:
@@ -143,6 +150,44 @@ class Store:
             )
         except self._client.exceptions.TransactionCanceledException as error:
             raise ConflictError("the environment changed; read it again and retry") from error
+
+    def dispatch_record(self, environment_id: str, operation_id: str) -> dict[str, Any] | None:
+        item = self._client.get_item(
+            TableName=self._table,
+            Key=_dispatch_key(environment_id, operation_id),
+            ConsistentRead=True,
+        ).get("Item")
+        return {k: next(iter(v.values())) for k, v in item.items()} if item else None
+
+    def record_dispatch(
+        self,
+        environment_id: str,
+        operation_id: str,
+        run: Run | None,
+        at: datetime,
+        audit: AuditEvent,
+    ) -> None:
+        """Remember the run started for an operation; a second record for it is ignored."""
+        item: dict[str, Any] = {
+            **_dispatch_key(environment_id, operation_id),
+            "dispatched_at": {"S": at.isoformat()},
+        }
+        if run is not None:
+            item["run_id"] = {"S": run.run_id}
+            item["run_url"] = {"S": run.url}
+        with contextlib.suppress(self._client.exceptions.TransactionCanceledException):
+            self._client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Put": {
+                            "TableName": self._table,
+                            "Item": item,
+                            "ConditionExpression": "attribute_not_exists(pk)",
+                        }
+                    },
+                    {"Put": {"TableName": self._table, "Item": _audit_item(audit)}},
+                ]
+            )
 
     def audit(self, event: AuditEvent) -> None:
         self._client.put_item(TableName=self._table, Item=_audit_item(event))
