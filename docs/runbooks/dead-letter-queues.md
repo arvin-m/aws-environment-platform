@@ -6,7 +6,7 @@ queue has its own alarm.
 | Queue | Holds | Usual cause |
 |---|---|---|
 | `envplat-work-dlq.fifo` | Work messages the worker failed on 5 times | GitHub unavailable or rejecting the App for a long period |
-| `envplat-results-dlq` | Pipeline results the results function failed on 5 times | Control table unavailable, or a result body that cannot be parsed |
+| `envplat-pipeline-results-dlq` | Pipeline results the results function failed on 5 times | Control table unavailable, or a result body that cannot be parsed |
 | `envplat-dispatch-failures` | A description of each table stream batch the pipe could not deliver, not the work itself | Work queue unavailable, or a permission change on the pipe role |
 
 ## 1. Look at the messages
