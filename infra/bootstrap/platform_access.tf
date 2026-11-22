@@ -18,6 +18,8 @@ locals {
   platform_pipes   = "arn:aws:pipes:${local.arn_prefix}:pipe/envplat-*"
   platform_rules   = "arn:aws:events:${local.arn_prefix}:rule/envplat-*"
   platform_secrets = "arn:aws:secretsmanager:${local.arn_prefix}:secret:envplat-*"
+  platform_alerts  = "arn:aws:sns:${local.arn_prefix}:envplat-alerts"
+  platform_alarms  = "arn:aws:cloudwatch:${local.arn_prefix}:alarm:envplat-*"
   user_pools       = "arn:aws:cognito-idp:${local.arn_prefix}:userpool/*"
 }
 
@@ -206,6 +208,31 @@ data "aws_iam_policy_document" "apply_platform" {
     sid       = "Pipes"
     actions   = ["pipes:*"]
     resources = [local.platform_pipes]
+  }
+
+  # Subscriptions are named after their topic, so the second ARN covers them.
+  statement {
+    sid       = "AlertTopic"
+    actions   = ["sns:*"]
+    resources = [local.platform_alerts, "${local.platform_alerts}:*"]
+  }
+
+  statement {
+    sid = "Alarms"
+    actions = [
+      "cloudwatch:DeleteAlarms",
+      "cloudwatch:ListTagsForResource",
+      "cloudwatch:PutMetricAlarm",
+      "cloudwatch:TagResource",
+      "cloudwatch:UntagResource",
+    ]
+    resources = [local.platform_alarms]
+  }
+
+  statement {
+    sid       = "ReadAlarms"
+    actions   = ["cloudwatch:DescribeAlarms"]
+    resources = ["*"]
   }
 
   statement {

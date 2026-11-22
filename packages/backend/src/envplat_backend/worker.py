@@ -169,14 +169,31 @@ class ResultHandler:
         return "applied"
 
 
+def log_fields(record: dict[str, Any]) -> dict[str, str]:
+    """Identify a queue message in log lines; both message kinds carry these IDs."""
+    try:
+        body = json.loads(record["body"])
+    except KeyError, TypeError, ValueError:
+        body = None
+    fields = {"message_id": str(record.get("messageId", ""))}
+    if isinstance(body, dict):
+        for key in ("environment_id", "operation_id"):
+            if isinstance(body.get(key), str):
+                fields[key] = body[key]
+    return fields
+
+
 def _failures(event: dict[str, Any], handle: Callable[[dict[str, Any]], str]) -> dict[str, Any]:
     failures = []
     for record in event.get("Records", []):
+        fields = log_fields(record)
         try:
             outcome = handle(record)
-            logger.info("message %s: %s", record["messageId"], outcome)
+            logger.info("message handled", extra=fields | {"outcome": outcome})
         except (ClientError, ConflictError, GitHubError, ValidationError, OSError) as error:
-            logger.warning("message %s will be retried: %s", record["messageId"], error)
+            logger.warning(
+                "message will be retried", extra=fields | {"outcome": "retry", "error": str(error)}
+            )
             failures.append({"itemIdentifier": record["messageId"]})
     return {"batchItemFailures": failures}
 

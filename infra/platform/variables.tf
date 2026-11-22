@@ -116,3 +116,10 @@ variable "reconcile_schedule" {
   type        = string
   default     = "rate(10 minutes)"
 }
+
+variable "alarm_email" {
+  description = "Address that receives alarm notifications; empty sends none. Confirm the subscription email once."
+  type        = string
+  default     = ""
+  sensitive   = true
+}

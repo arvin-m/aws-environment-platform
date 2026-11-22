@@ -23,6 +23,7 @@ jobs:
       TF_VAR_github_installation_id: ${{ secrets.ENVPLAT_GITHUB_INSTALLATION_ID }}
       TF_VAR_github_repository: ${{ github.repository }}
       TF_VAR_state_bucket: ${{ secrets.ENVPLAT_STATE_BUCKET }}
+      TF_VAR_alarm_email: ${{ secrets.ENVPLAT_ALARM_EMAIL }}
       TF_IN_AUTOMATION: "1"
       TF_INPUT: "0"
     steps:

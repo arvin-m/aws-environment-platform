@@ -360,6 +360,34 @@ def test_work_handler_retries_transient_failures(
     assert len(runs.dispatched) == 1
 
 
+def test_handled_messages_are_logged_with_their_ids(
+    lambda_env: None,
+    service: EnvironmentService,
+    runs: FakeRuns,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    operation_id, _ = _operation(_request(service))
+    message = json.dumps({"environment_id": "demo-0001", "operation_id": operation_id})
+    runs.error = GitHubError(503, "unavailable")
+    worker.handle_work(_event(message), None)
+    runs.error = None
+    worker.handle_work(_event(message), None)
+    logged = [(r.message, r.__dict__.get("outcome")) for r in caplog.records]
+    assert logged == [("message will be retried", "retry"), ("message handled", "dispatched")]
+    for record in caplog.records:
+        fields = record.__dict__
+        assert (fields["environment_id"], fields["operation_id"], fields["message_id"]) == (
+            "demo-0001",
+            operation_id,
+            "m0",
+        )
+
+
+@pytest.mark.parametrize("body", ["not json", "[1]", '{"environment_id": 5}'])
+def test_log_fields_survive_unreadable_bodies(body: str) -> None:
+    assert worker.log_fields({"messageId": "m0", "body": body}) == {"message_id": "m0"}
+
+
 def test_result_racing_another_change_is_retried(
     service: EnvironmentService,
     results: ResultHandler,

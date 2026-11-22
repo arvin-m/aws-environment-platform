@@ -1,17 +1,21 @@
 """Reconciler: expiry, re-driving undispatched work, and repairing lost results."""
 
 import json
+import re
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Protocol, cast
 
 import boto3
 import pytest
 from types_boto3_dynamodb.client import DynamoDBClient
 
+from envplat_backend import reconciler as reconciler_module
 from envplat_backend.github import GitHubError, Run, RunStatus
 from envplat_backend.identity import Caller, Role
 from envplat_backend.reconciler import (
     MAX_DESTROY_ATTEMPTS,
+    OUTCOMES,
     RETRY_DESTROY_AFTER,
     Reconciler,
     S3Results,
@@ -461,3 +465,51 @@ def test_state_sweep_follows_every_page() -> None:
     assert list(store.all_in_state(S.READY)) == []
     assert len(table.calls) == 2
     assert table.calls[1]["ExclusiveStartKey"] == {"pk": {"S": "x"}}
+
+
+def test_every_outcome_is_logged_by_the_sweep() -> None:
+    source = Path(reconciler_module.__file__).read_text()
+    returned = set(re.findall(r'return "(\w+)"', source)) | {"error"}
+    assert returned == set(OUTCOMES)
+
+
+def test_sweep_logs_every_count_with_zeros(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Sweep:
+        def run(self) -> dict[str, int]:
+            return {"needs_attention": 2}
+
+    monkeypatch.setattr(reconciler_module, "_reconciler", lambda: Sweep())
+    assert reconciler_module.handle({}, None) == {"needs_attention": 2}
+    [record] = caplog.records
+    assert record.message == "sweep"
+    assert {o: record.__dict__[o] for o in OUTCOMES} == {
+        o: 2 if o == "needs_attention" else 0 for o in OUTCOMES
+    }
+
+
+def test_checked_environments_are_logged_with_their_ids(
+    service: EnvironmentService,
+    store: Store,
+    clock: Clock,
+    reconciler: Reconciler,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    ready = _ready(service, store, clock)
+    clock.now += timedelta(hours=2)
+    reconciler.run()
+    [record] = caplog.records
+    assert ready.operation is not None
+    fields = record.__dict__
+    assert (
+        record.message,
+        fields["outcome"],
+        fields["environment_id"],
+        fields["operation_id"],
+    ) == (
+        "environment checked",
+        "expired",
+        "demo-0001",
+        ready.operation.operation_id,
+    )

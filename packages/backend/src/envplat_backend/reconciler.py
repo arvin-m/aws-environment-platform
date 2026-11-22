@@ -41,6 +41,18 @@ RESULT_GRACE = timedelta(minutes=5)
 MAX_DESTROY_ATTEMPTS = 3
 RETRY_DESTROY_AFTER = timedelta(minutes=30)
 RECONCILER = "reconciler"
+# Every sweep logs each of these, zero included, so the metrics built from them have no gaps.
+OUTCOMES = (
+    "expired",
+    "retried",
+    "retry_waiting",
+    "needs_attention",
+    "redriven",
+    "restored",
+    "failed",
+    "refused",
+    "error",
+)
 
 _S = EnvironmentState
 EXPIRING = (_S.READY, _S.AWAITING_APPROVAL)
@@ -113,12 +125,16 @@ class Reconciler:
         sweeps += [(state, self._check_in_flight) for state in IN_FLIGHT]
         for state, check in sweeps:
             for environment in self._store.all_in_state(state):
+                fields = {"environment_id": environment.environment_id}
+                if environment.operation is not None:
+                    fields["operation_id"] = environment.operation.operation_id
                 try:
                     outcome = check(environment)
                 except (ClientError, ConflictError, GitHubError) as error:
-                    logger.warning("%s: %s", environment.environment_id, error)
+                    logger.warning("environment check failed", extra=fields | {"error": str(error)})
                     outcome = "error"
                 if outcome:
+                    logger.info("environment checked", extra=fields | {"outcome": outcome})
                     counts[outcome] += 1
         return dict(counts)
 
@@ -282,5 +298,5 @@ def _reconciler() -> Reconciler:
 
 def handle(event: dict[str, Any], context: object) -> dict[str, int]:
     counts = _reconciler().run()
-    logger.info("sweep: %s", counts or "nothing to do")
+    logger.info("sweep", extra={outcome: counts.get(outcome, 0) for outcome in OUTCOMES})
     return counts
