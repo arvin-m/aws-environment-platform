@@ -36,6 +36,7 @@ def test_allowed_request_passes() -> None:
         ({"template": "web-app"}, "template 'web-app' is not allowed"),
         ({"template_version": "0.9.0"}, "template version '0.9.0' is not allowed"),
         ({"expires_at": NOW + timedelta(minutes=30)}, "at least"),
+        ({"expires_at": NOW + timedelta(minutes=58)}, "at least"),
         ({"expires_at": NOW + timedelta(days=8)}, "at most"),
         ({"expires_at": NOW - timedelta(hours=1)}, "at least"),
     ],
@@ -73,3 +74,9 @@ def test_every_violation_is_reported() -> None:
 def test_malformed_requests_fail_validation(override: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         _request(**override)
+
+
+def test_minimum_lifetime_measured_by_the_client_is_accepted() -> None:
+    # A client asking for exactly the minimum computes the expiry a moment before the check runs.
+    requested = _request(expires_at=NOW + timedelta(hours=1))
+    validate_request(requested, Policy(), NOW + timedelta(seconds=2))
