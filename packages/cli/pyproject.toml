@@ -3,7 +3,11 @@ name = "envctl"
 version = "0.1.0"
 description = "Command-line client for the environment platform."
 requires-python = ">=3.14"
-dependencies = ["envplat-contracts"]
+dependencies = [
+    "envplat-contracts",
+    "httpx2>=2.16",
+    "typer>=0.28,<0.29",
+]
 
 [tool.uv.sources]
 envplat-contracts = { workspace = true }
