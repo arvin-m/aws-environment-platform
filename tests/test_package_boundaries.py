@@ -27,3 +27,8 @@ def test_contracts_depends_on_no_workspace_package() -> None:
 @pytest.mark.parametrize("module", ["envplat_contracts", "envplat_backend", "envctl", "orders_api"])
 def test_package_is_importable(module: str) -> None:
     importlib.import_module(module)
+
+
+def test_cli_source_never_imports_the_backend() -> None:
+    sources = (PACKAGES / "cli" / "src").rglob("*.py")
+    assert not [p.name for p in sources if "envplat_backend" in p.read_text()]
