@@ -74,8 +74,9 @@ def test_retried_request_with_the_same_id_returns_the_original(run: Run) -> None
 def test_policy_violations_are_listed(run: Run) -> None:
     result = run("alice", "request", "demo-0001", "--hours", "500")
     assert result.exit_code == 1
-    assert "Error (422)" in result.stderr
+    assert "Error (422): the request breaks platform policy:" in result.stderr
     assert "\n  - expiry must be at most" in result.stderr
+    assert result.stderr.count("expiry must be at most") == 1
 
 
 def test_json_output_never_contains_the_nonce(run: Run) -> None:

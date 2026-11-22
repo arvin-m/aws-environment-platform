@@ -86,7 +86,9 @@ def _reported() -> Iterator[None]:
     try:
         yield
     except ApiError as error:
-        errors.print(f"[red]Error ({error.status}):[/red] {escape(str(error))}")
+        # The message already joins the policy reasons, so they are listed instead of repeated.
+        message = "the request breaks platform policy:" if error.reasons else str(error)
+        errors.print(f"[red]Error ({error.status}):[/red] {escape(message)}")
         for reason in error.reasons:
             errors.print(f"  - {escape(reason)}")
         raise typer.Exit(1) from error
