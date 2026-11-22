@@ -371,3 +371,21 @@ def test_refusal_detail_is_bounded(service: EnvironmentService, store: Store) ->
         )
     [refusal] = store.audit_events("demo-0001")
     assert len(refusal["detail"]) == 500
+
+
+def test_invalid_value_is_refused_with_a_short_reason(
+    as_user: Callable[[str], TestClient], store: Store
+) -> None:
+    body = {
+        "environment_id": "demo-0001",
+        "request_id": "req-0001",
+        "template": "orders-api",
+        "template_version": "1.1.0",
+        "size": "large",
+        "expires_at": "2026-11-20T16:00:00Z",
+    }
+    response = as_user("alice").post("/environments", json=body)
+    reason = "size: Input should be 'small' or 'medium'"
+    assert (response.status_code, response.json()["detail"]) == (422, reason)
+    [refusal] = store.audit_events("demo-0001")
+    assert refusal["detail"] == reason
