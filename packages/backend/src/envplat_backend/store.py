@@ -229,6 +229,26 @@ class Store:
         for item in response["Items"]:
             yield _from_item(item)
 
+    def all_in_state(self, state: EnvironmentState) -> Iterator[Environment]:
+        """Every environment in a state, across result pages, for background sweeps."""
+        start: dict[str, Any] | None = None
+        while True:
+            page: dict[str, Any] = {
+                "TableName": self._table,
+                "IndexName": STATE_INDEX,
+                "KeyConditionExpression": "#a = :v",
+                "ExpressionAttributeNames": {"#a": "state"},
+                "ExpressionAttributeValues": {":v": {"S": state.value}},
+            }
+            if start:
+                page["ExclusiveStartKey"] = start
+            response = self._client.query(**page)
+            for item in response["Items"]:
+                yield _from_item(item)
+            start = response.get("LastEvaluatedKey")
+            if not start:
+                return
+
     def provisioning_enabled(self) -> bool:
         item = self._client.get_item(
             TableName=self._table,

@@ -10,7 +10,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from envplat_backend.github import API_VERSION, GitHubApp, GitHubError, GitHubRuns, Run
+from envplat_backend.github import API_VERSION, GitHubApp, GitHubError, GitHubRuns, Run, RunStatus
 
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -129,3 +129,16 @@ def test_only_unfixable_rejections_are_permanent(status: int, permanent: bool) -
     with pytest.raises(GitHubError) as raised:
         runs.dispatch("plan.yml", "main", {})
     assert raised.value.permanent is permanent
+
+
+def test_status_reads_completion_conclusion_and_time() -> None:
+    runs, transport = _runs(
+        (
+            200,
+            {"status": "completed", "conclusion": "success", "updated_at": "2026-11-20T12:05:00Z"},
+        ),
+        (200, {"status": "in_progress", "conclusion": None, "updated_at": "2026-11-20T12:06:00Z"}),
+    )
+    assert runs.status("99") == RunStatus(True, "success", NOW + timedelta(minutes=5))
+    assert runs.status("99") == RunStatus(False, None, NOW + timedelta(minutes=6))
+    assert transport.calls[1][1] == "https://api.github.com/repos/owner/repo/actions/runs/99"

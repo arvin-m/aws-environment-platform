@@ -1,0 +1,415 @@
+"""Reconciler: expiry, re-driving undispatched work, and repairing lost results."""
+
+import json
+from datetime import datetime, timedelta
+from typing import Any, Protocol, cast
+
+import boto3
+import pytest
+from types_boto3_dynamodb.client import DynamoDBClient
+
+from envplat_backend.github import GitHubError, Run, RunStatus
+from envplat_backend.identity import Caller, Role
+from envplat_backend.reconciler import Reconciler, S3Results, SqsWork
+from envplat_backend.service import EnvironmentService
+from envplat_backend.store import AuditEvent, Store
+from envplat_backend.worker import ResultHandler
+from envplat_contracts.models import Environment
+from envplat_contracts.states import EnvironmentState, OperationKind, OperationStatus
+
+S = EnvironmentState
+ALICE = Caller("sub-alice", "alice", frozenset({Role.REQUESTER}))
+BOB = Caller("sub-bob", "bob", frozenset({Role.APPROVER}))
+BUCKET = "state-bucket"
+PLAN_SHA = "a" * 64
+
+
+class Clock(Protocol):
+    now: datetime
+
+    def __call__(self) -> datetime: ...
+
+
+class FakeRuns:
+    def __init__(self) -> None:
+        self.found: dict[str, Run] = {}
+        self.statuses: dict[str, RunStatus] = {}
+        self.failing: set[str] = set()
+
+    def find(self, workflow: str, operation_id: str, since: datetime) -> Run | None:
+        return self.found.get(operation_id)
+
+    def status(self, run_id: str) -> RunStatus:
+        if run_id in self.failing:
+            raise GitHubError(502, "Bad gateway")
+        return self.statuses[run_id]
+
+
+class FakeQueue:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str, str]] = []
+
+    def send(self, environment_id: str, operation_id: str, deduplication_id: str) -> None:
+        self.sent.append((environment_id, operation_id, deduplication_id))
+
+
+@pytest.fixture
+def s3(dynamodb: DynamoDBClient) -> Any:
+    client = boto3.client("s3")
+    client.create_bucket(Bucket=BUCKET)
+    return client
+
+
+@pytest.fixture
+def runs() -> FakeRuns:
+    return FakeRuns()
+
+
+@pytest.fixture
+def queue() -> FakeQueue:
+    return FakeQueue()
+
+
+@pytest.fixture
+def reconciler(store: Store, runs: FakeRuns, s3: Any, queue: FakeQueue, clock: Clock) -> Reconciler:
+    return Reconciler(store, runs, S3Results(s3, BUCKET), queue, clock)
+
+
+def _request(
+    service: EnvironmentService, clock: Clock, environment_id: str = "demo-0001", hours: int = 2
+) -> Environment:
+    environment, _ = service.request(
+        ALICE,
+        environment_id=environment_id,
+        request_id=f"req-{environment_id}",
+        template="orders-api",
+        template_version="1.1.0",
+        size="small",
+        expires_at=clock() + timedelta(hours=hours),
+    )
+    return environment
+
+
+def _result_body(environment: Environment, status: str = "succeeded", **overrides: Any) -> str:
+    operation = environment.operation
+    assert operation is not None
+    outputs: dict[str, Any] = {}
+    if status == "succeeded" and operation.kind is OperationKind.PLAN:
+        outputs = {
+            "bundle_sha256": PLAN_SHA,
+            "source_sha": "b" * 40,
+            "template_version": "1.1.0",
+            "changes": {"create": 12},
+        }
+    body = {
+        "operation_id": operation.operation_id,
+        "nonce": operation.nonce,
+        "environment_id": environment.environment_id,
+        "phase": operation.kind.value,
+        "status": status,
+        "run_id": "70",
+        "run_attempt": "1",
+        "outputs": outputs,
+    }
+    return json.dumps(body | overrides)
+
+
+def _finish(
+    store: Store, clock: Clock, environment_id: str, status: str = "succeeded"
+) -> Environment:
+    current = store.get(environment_id)
+    assert current is not None
+    ResultHandler(store, clock).receive(_result_body(current, status))
+    finished = store.get(environment_id)
+    assert finished is not None
+    return finished
+
+
+def _ready(service: EnvironmentService, store: Store, clock: Clock) -> Environment:
+    _request(service, clock)
+    _finish(store, clock, "demo-0001")
+    service.approve(BOB, "demo-0001", plan_sha256=PLAN_SHA, request_revision=1)
+    return _finish(store, clock, "demo-0001")
+
+
+def _dispatched(
+    store: Store, clock: Clock, environment: Environment, run_id: str | None = "70"
+) -> None:
+    operation = environment.operation
+    assert operation is not None
+    run = Run(run_id, "https://example.test") if run_id else None
+    store.record_dispatch(
+        environment.environment_id,
+        operation.operation_id,
+        run,
+        clock(),
+        AuditEvent(environment.environment_id, "worker", "dispatch", "allowed", "", clock()),
+    )
+
+
+def _audit(store: Store, action: str) -> list[dict[str, Any]]:
+    return [e for e in store.audit_events("demo-0001") if e["action"] == action]
+
+
+# Expiry
+
+
+def test_expired_ready_environment_starts_a_destroy(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler
+) -> None:
+    _ready(service, store, clock)
+    clock.now += timedelta(hours=2)
+    assert reconciler.run() == {"expired": 1}
+    destroying = store.get("demo-0001")
+    assert destroying is not None and destroying.operation is not None
+    assert destroying.state is S.DESTROYING
+    assert destroying.operation.kind is OperationKind.DESTROY
+    assert destroying.operation.status is OperationStatus.PENDING
+    [audit] = _audit(store, "expire")
+    assert (audit["actor"], audit["outcome"]) == ("reconciler", "allowed")
+
+
+def test_environment_before_expiry_is_left_alone(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler
+) -> None:
+    ready = _ready(service, store, clock)
+    clock.now += timedelta(hours=2) - timedelta(seconds=1)
+    assert reconciler.run() == {}
+    assert store.get("demo-0001") == ready
+
+
+def test_expired_request_with_nothing_deployed_is_closed(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler
+) -> None:
+    _request(service, clock)
+    _finish(store, clock, "demo-0001")
+    clock.now += timedelta(hours=3)
+    assert reconciler.run() == {"expired": 1}
+    closed = store.get("demo-0001")
+    assert closed is not None and closed.state is S.DESTROYED
+
+
+def test_expired_request_after_a_failed_apply_is_destroyed(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler
+) -> None:
+    _request(service, clock)
+    _finish(store, clock, "demo-0001")
+    service.approve(BOB, "demo-0001", plan_sha256=PLAN_SHA, request_revision=1)
+    _finish(store, clock, "demo-0001", status="failed")
+    service.plan(ALICE, "demo-0001")
+    awaiting = _finish(store, clock, "demo-0001")
+    assert awaiting.state is S.AWAITING_APPROVAL and awaiting.resources_may_exist
+    clock.now += timedelta(hours=3)
+    assert reconciler.run() == {"expired": 1}
+    destroying = store.get("demo-0001")
+    assert destroying is not None and destroying.state is S.DESTROYING
+
+
+def test_expired_failed_environment_is_destroyed(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler
+) -> None:
+    _request(service, clock)
+    _finish(store, clock, "demo-0001", status="failed")
+    clock.now += timedelta(hours=3)
+    assert reconciler.run() == {"expired": 1}
+    destroying = store.get("demo-0001")
+    assert destroying is not None and destroying.state is S.DESTROYING
+
+
+def test_failed_destroy_is_left_for_an_operator(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler
+) -> None:
+    _ready(service, store, clock)
+    service.destroy(ALICE, "demo-0001")
+    failed = _finish(store, clock, "demo-0001", status="failed")
+    clock.now += timedelta(hours=3)
+    assert reconciler.run() == {"needs_attention": 1}
+    assert store.get("demo-0001") == failed
+
+
+def test_expiry_waits_for_an_operation_in_flight(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler, runs: FakeRuns
+) -> None:
+    planning = _request(service, clock)
+    _dispatched(store, clock, planning)
+    runs.statuses["70"] = RunStatus(False, None, clock())
+    clock.now += timedelta(hours=3)
+    assert reconciler.run() == {}
+    current = store.get("demo-0001")
+    assert current is not None and current.state is S.PLANNING
+
+
+# Re-drive
+
+
+def test_undispatched_operation_is_redriven_after_the_threshold(
+    service: EnvironmentService,
+    store: Store,
+    clock: Clock,
+    reconciler: Reconciler,
+    queue: FakeQueue,
+) -> None:
+    planning = _request(service, clock)
+    operation_id = planning.operation.operation_id  # type: ignore[union-attr]
+    clock.now += timedelta(minutes=14)
+    assert reconciler.run() == {}
+    clock.now += timedelta(minutes=1)
+    assert reconciler.run() == {"redriven": 1}
+    [(environment_id, sent_operation, deduplication)] = queue.sent
+    assert (environment_id, sent_operation) == ("demo-0001", operation_id)
+    assert deduplication.startswith(f"redrive-{operation_id}-")
+    assert len(_audit(store, "redrive")) == 1
+
+
+# Lost results
+
+
+def test_running_or_just_finished_runs_are_left_alone(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler, runs: FakeRuns
+) -> None:
+    planning = _request(service, clock)
+    _dispatched(store, clock, planning)
+    started = clock()
+    # A long run: still in progress, last updated well past the grace period.
+    runs.statuses["70"] = RunStatus(False, None, started)
+    clock.now += timedelta(minutes=12)
+    assert reconciler.run() == {}
+    runs.statuses["70"] = RunStatus(True, "success", clock())
+    clock.now += timedelta(minutes=4)
+    assert reconciler.run() == {}
+    assert store.get("demo-0001") == planning
+
+
+def test_lost_result_is_restored_from_storage(
+    service: EnvironmentService,
+    store: Store,
+    clock: Clock,
+    reconciler: Reconciler,
+    runs: FakeRuns,
+    s3: Any,
+) -> None:
+    planning = _request(service, clock)
+    _dispatched(store, clock, planning)
+    operation_id = planning.operation.operation_id  # type: ignore[union-attr]
+    s3.put_object(
+        Bucket=BUCKET, Key=f"results/demo-0001/{operation_id}.json", Body=_result_body(planning)
+    )
+    runs.statuses["70"] = RunStatus(True, "success", clock())
+    clock.now += timedelta(minutes=6)
+    assert reconciler.run() == {"restored": 1}
+    restored = store.get("demo-0001")
+    assert restored is not None and restored.plan is not None
+    assert restored.state is S.AWAITING_APPROVAL
+    assert restored.plan.bundle_sha256 == PLAN_SHA
+    [audit] = _audit(store, "plan-result")
+    assert audit["actor"] == "reconciler"
+    assert "restored from storage" in audit["detail"]
+
+
+def test_lost_result_without_a_stored_copy_fails_the_operation(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler, runs: FakeRuns
+) -> None:
+    _request(service, clock)
+    _finish(store, clock, "demo-0001")
+    provisioning = service.approve(BOB, "demo-0001", plan_sha256=PLAN_SHA, request_revision=1)
+    _dispatched(store, clock, provisioning, run_id="71")
+    runs.statuses["71"] = RunStatus(True, "cancelled", clock())
+    clock.now += timedelta(minutes=6)
+    assert reconciler.run() == {"failed": 1}
+    failed = store.get("demo-0001")
+    assert failed is not None and failed.operation is not None
+    assert failed.state is S.FAILED
+    assert failed.resources_may_exist
+    assert failed.operation.error == "run 71 finished (cancelled) without reporting a result"
+
+
+def test_stored_result_that_does_not_match_is_refused(
+    service: EnvironmentService,
+    store: Store,
+    clock: Clock,
+    reconciler: Reconciler,
+    runs: FakeRuns,
+    s3: Any,
+) -> None:
+    planning = _request(service, clock)
+    _dispatched(store, clock, planning)
+    operation_id = planning.operation.operation_id  # type: ignore[union-attr]
+    forged = _result_body(planning, nonce="x" * 24)
+    s3.put_object(Bucket=BUCKET, Key=f"results/demo-0001/{operation_id}.json", Body=forged)
+    runs.statuses["70"] = RunStatus(True, "success", clock())
+    clock.now += timedelta(minutes=6)
+    assert reconciler.run() == {"refused": 1}
+    assert store.get("demo-0001") == planning
+    [audit] = _audit(store, "plan-result")
+    assert audit["outcome"] == "refused"
+
+
+def test_run_is_found_by_name_when_the_dispatch_lost_its_id(
+    service: EnvironmentService,
+    store: Store,
+    clock: Clock,
+    reconciler: Reconciler,
+    runs: FakeRuns,
+) -> None:
+    planning = _request(service, clock)
+    _dispatched(store, clock, planning, run_id=None)
+    runs.found[planning.operation.operation_id] = Run("72", "u")  # type: ignore[union-attr]
+    runs.statuses["72"] = RunStatus(True, "failure", clock())
+    clock.now += timedelta(minutes=6)
+    assert reconciler.run() == {"failed": 1}
+
+
+def test_one_failing_environment_does_not_stop_the_sweep(
+    service: EnvironmentService,
+    store: Store,
+    clock: Clock,
+    reconciler: Reconciler,
+    runs: FakeRuns,
+) -> None:
+    broken = _request(service, clock, "demo-0001")
+    _dispatched(store, clock, broken)
+    runs.failing.add("70")
+    _request(service, clock, "demo-0002", hours=1)
+    _finish(store, clock, "demo-0002")
+    clock.now += timedelta(hours=1)
+    assert reconciler.run() == {"error": 1, "expired": 1}
+
+
+# Adapters
+
+
+def test_s3_results_reads_a_stored_result_and_misses_cleanly(s3: Any) -> None:
+    s3.put_object(Bucket=BUCKET, Key="results/demo-0001/op-1.json", Body=b'{"a": 1}')
+    archive = S3Results(s3, BUCKET)
+    assert archive.fetch("demo-0001", "op-1") == '{"a": 1}'
+    assert archive.fetch("demo-0001", "op-2") is None
+
+
+def test_redrive_message_matches_what_the_pipe_sends(dynamodb: DynamoDBClient) -> None:
+    sqs = boto3.client("sqs")
+    url = sqs.create_queue(QueueName="work.fifo", Attributes={"FifoQueue": "true"})["QueueUrl"]
+    SqsWork(sqs, url).send("demo-0001", "op-1", "redrive-op-1-7")
+    [message] = sqs.receive_message(
+        QueueUrl=url, AttributeNames=["MessageGroupId", "MessageDeduplicationId"]
+    )["Messages"]
+    assert json.loads(message["Body"]) == {"environment_id": "demo-0001", "operation_id": "op-1"}
+    assert message["Attributes"]["MessageGroupId"] == "demo-0001"
+    assert message["Attributes"]["MessageDeduplicationId"] == "redrive-op-1-7"
+
+
+class PagedTable:
+    def __init__(self, pages: list[dict[str, Any]]) -> None:
+        self.pages = pages
+        self.calls: list[dict[str, Any]] = []
+
+    def query(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(kwargs)
+        return self.pages.pop(0)
+
+
+def test_state_sweep_follows_every_page() -> None:
+    table = PagedTable([{"Items": [], "LastEvaluatedKey": {"pk": {"S": "x"}}}, {"Items": []}])
+    store = Store(cast(DynamoDBClient, table), "envplat-control")
+    assert list(store.all_in_state(S.READY)) == []
+    assert len(table.calls) == 2
+    assert table.calls[1]["ExclusiveStartKey"] == {"pk": {"S": "x"}}
