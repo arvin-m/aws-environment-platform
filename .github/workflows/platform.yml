@@ -19,8 +19,8 @@ jobs:
     env:
       STATE_BUCKET: ${{ secrets.ENVPLAT_STATE_BUCKET }}
       PLATFORM_DIR: infra/platform
-      TF_VAR_github_app_client_id: ${{ vars.ENVPLAT_GITHUB_APP_CLIENT_ID }}
-      TF_VAR_github_installation_id: ${{ vars.ENVPLAT_GITHUB_INSTALLATION_ID }}
+      TF_VAR_github_app_client_id: ${{ secrets.ENVPLAT_GITHUB_APP_CLIENT_ID }}
+      TF_VAR_github_installation_id: ${{ secrets.ENVPLAT_GITHUB_INSTALLATION_ID }}
       TF_VAR_github_repository: ${{ github.repository }}
       TF_IN_AUTOMATION: "1"
       TF_INPUT: "0"
