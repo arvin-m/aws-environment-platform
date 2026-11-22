@@ -223,7 +223,13 @@ class Reconciler:
         run_id = record.get("run_id") or self._find_run(operation)
         if run_id is None:
             return None
-        status = self._runs.status(run_id)
+        try:
+            status = self._runs.status(run_id)
+        except GitHubError as error:
+            if error.status != 404:
+                raise
+            # A deleted run can never report, so it is repaired now instead of erroring every sweep.
+            return self._repair(environment, operation, run_id, "deleted")
         if not status.completed or now - status.updated_at < RESULT_GRACE:
             return None
         return self._repair(environment, operation, run_id, status.conclusion)

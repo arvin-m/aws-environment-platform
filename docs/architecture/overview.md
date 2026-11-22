@@ -172,7 +172,7 @@ change as an audit event with actor `reconciler`.
 | `AWAITING_APPROVAL` past `expires_at` | Closes it as `DESTROYED` when nothing was deployed; destroys it when an earlier apply may have left resources. |
 | `FAILED` after a failed destroy | Starts another destroy 30 minutes after the failure, until three have run in a row, whatever the expiry. After that it only counts the environment as `needs_attention` each sweep and leaves it to an operator. |
 | A pending operation with no dispatch record after 15 minutes | Sends its work message again; the worker ignores duplicates. |
-| A pending operation whose run finished more than 5 minutes ago | Reads `results/<environment>/<operation>.json` from the state bucket and applies it with the same checks as a delivered result. Without a stored result, fails the operation with the run's conclusion; a failed apply keeps `resources may exist`, so a destroy is still required. |
+| A pending operation whose run finished more than 5 minutes ago, or no longer exists on GitHub | Reads `results/<environment>/<operation>.json` from the state bucket and applies it with the same checks as a delivered result. Without a stored result, fails the operation with the run's conclusion; a failed apply keeps `resources may exist`, so a destroy is still required. |
 
 A result that arrives after the reconciler has failed its operation is refused as stale.
 
