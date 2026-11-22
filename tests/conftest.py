@@ -1,18 +1,29 @@
-"""Shared fixtures: a moto table shaped like the Terraform one, a clock, and the service."""
+"""Shared fixtures: a moto table like the Terraform one, a clock, the service, and the API."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 
 import boto3
 import pytest
+from fastapi import Request
+from fastapi.testclient import TestClient
 from moto import mock_aws
 from types_boto3_dynamodb.client import DynamoDBClient
 
+from envplat_backend.api import app, get_caller, get_service
+from envplat_backend.identity import Caller, Role
 from envplat_backend.service import EnvironmentService
 from envplat_backend.store import OWNER_INDEX, STATE_INDEX, Store
 
 TABLE = "envplat-control"
 START = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+CALLERS = {
+    "alice": Caller("sub-alice", "alice", frozenset({Role.REQUESTER})),
+    "carol": Caller("sub-carol", "carol", frozenset({Role.REQUESTER})),
+    "bob": Caller("sub-bob", "bob", frozenset({Role.APPROVER})),
+    "olga": Caller("sub-olga", "olga", frozenset({Role.OPERATOR})),
+    "nobody": Caller("sub-nobody", "nobody", frozenset()),
+}
 
 
 class Clock:
@@ -74,3 +85,20 @@ def store(dynamodb: DynamoDBClient) -> Store:
 @pytest.fixture
 def service(store: Store, clock: Clock) -> EnvironmentService:
     return EnvironmentService(store, clock)
+
+
+def _test_caller(request: Request) -> Caller:
+    return CALLERS[request.headers["x-test-user"]]
+
+
+@pytest.fixture
+def as_user(service: EnvironmentService) -> Iterator[Callable[[str], TestClient]]:
+    """Return a client that calls the API as the named test user."""
+    app.dependency_overrides[get_service] = lambda: service
+    app.dependency_overrides[get_caller] = _test_caller
+
+    def client_for(name: str) -> TestClient:
+        return TestClient(app, headers={"x-test-user": name})
+
+    yield client_for
+    app.dependency_overrides.clear()
