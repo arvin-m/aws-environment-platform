@@ -9,6 +9,9 @@ dependencies = [
     "typer>=0.28,<0.29",
 ]
 
+[project.scripts]
+envctl = "envctl.main:app"
+
 [tool.uv.sources]
 envplat-contracts = { workspace = true }
 
