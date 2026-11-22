@@ -35,3 +35,9 @@ variable "plan_retention_days" {
   type        = number
   default     = 7
 }
+
+variable "result_retention_days" {
+  description = "Days to keep stored pipeline results, which the reconciler reads when a report is lost."
+  type        = number
+  default     = 7
+}

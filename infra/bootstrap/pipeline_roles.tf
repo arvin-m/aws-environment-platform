@@ -12,6 +12,8 @@ locals {
     apply-environment = ["environments/", "plans/"]
     apply-platform    = ["platform/", "plans/"]
   }
+  # Roles whose workflows report results; each report is also kept under results/.
+  result_writers = ["plan", "apply-environment"]
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -93,6 +95,15 @@ data "aws_iam_policy_document" "state_access" {
       sid       = "WriteState"
       actions   = ["s3:PutObject", "s3:DeleteObject"]
       resources = [for p in local.role_state_prefixes[each.key] : "${aws_s3_bucket.state.arn}/${p}*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = contains(local.result_writers, each.key) ? [1] : []
+    content {
+      sid       = "WriteResults"
+      actions   = ["s3:PutObject"]
+      resources = ["${aws_s3_bucket.state.arn}/results/*"]
     }
   }
 

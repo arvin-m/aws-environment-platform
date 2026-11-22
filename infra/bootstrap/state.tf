@@ -61,6 +61,17 @@ resource "aws_s3_bucket_lifecycle_configuration" "state" {
     }
   }
 
+  rule {
+    id     = "expire-results"
+    status = "Enabled"
+    filter {
+      prefix = "results/"
+    }
+    expiration {
+      days = var.result_retention_days
+    }
+  }
+
   depends_on = [aws_s3_bucket_versioning.state]
 }
 

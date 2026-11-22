@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Send a pipeline result to the results queue; usage: report-result.sh PHASE STATUS [OUTPUTS_JSON_FILE]
+# Store a pipeline result and send it to the results queue; usage: report-result.sh PHASE STATUS [OUTPUTS_JSON_FILE]
 set -euo pipefail
 
 phase=$1
@@ -21,5 +21,8 @@ body=$(jq -cn \
   --argjson outputs "$outputs" \
   '$ARGS.named | del(.outputs) + {outputs: $outputs}')
 
+# Kept first, so the reconciler can restore the result if the message never arrives.
+printf '%s' "$body" | aws s3 cp - "s3://$STATE_BUCKET/results/$ENVIRONMENT_ID/$OPERATION_ID.json" \
+  --content-type application/json --only-show-errors
 aws sqs send-message --queue-url "$RESULTS_QUEUE_URL" --message-body "$body" \
   --query MessageId --output text
