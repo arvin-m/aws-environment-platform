@@ -105,5 +105,8 @@ class Api:
     def destroy(self, environment_id: str) -> dict[str, Any]:
         return dict(self._call("POST", f"/environments/{environment_id}/destroy"))
 
+    def request_drift_check(self, environment_id: str) -> dict[str, Any]:
+        return dict(self._call("POST", f"/environments/{environment_id}/drift-check"))
+
     def set_provisioning(self, enabled: bool) -> None:
         self._call("PUT", "/admin/provisioning", {"enabled": enabled})

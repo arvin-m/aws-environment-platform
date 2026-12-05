@@ -257,3 +257,22 @@ def test_missing_settings_name_the_variables(run: Run, monkeypatch: pytest.Monke
 def test_whoami_reads_the_cached_token(run: Run) -> None:
     result = run("dana", "whoami", "--json")
     assert _json(result.stdout)["groups"] == ["requester", "approver"]
+
+
+def test_drift_check_is_requested_and_shown(run: Run, store: Store, clock: Any) -> None:
+    _request(run)
+    _finish_plan(store, clock)
+    assert run("bob", "approve", "demo-0001", "--yes", "--json").exit_code == 0
+    _finish_plan(store, clock)
+    result = run("alice", "drift-check", "demo-0001")
+    assert result.exit_code == 0, result.output
+    assert "check requested at 2026-11-20 12:00:00" in result.stdout
+    requested = store.get("demo-0001")
+    assert requested is not None and requested.drift_requested_at is not None
+
+
+def test_drift_check_outside_ready_explains_the_state(run: Run) -> None:
+    _request(run)
+    result = run("alice", "drift-check", "demo-0001")
+    assert result.exit_code == 1
+    assert "Error (409)" in result.stderr and "cannot check drift in PLANNING" in result.stderr
