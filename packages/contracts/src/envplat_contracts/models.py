@@ -1,4 +1,4 @@
-"""Request, environment, operation, and pipeline result models."""
+"""Request, environment, operation, drift, and pipeline result models."""
 
 from __future__ import annotations
 
@@ -64,6 +64,29 @@ class Approval(Contract):
     plan_sha256: Sha256
 
 
+class DriftedResource(Contract):
+    address: Annotated[str, Field(min_length=1, max_length=256)]
+    actions: Annotated[list[str], Field(max_length=4)]
+
+
+class DriftCheck(Contract):
+    """A refresh-only check that is running; its nonce binds the report to it."""
+
+    check_id: OperationId
+    nonce: Nonce
+    started_at: AwareDatetime
+
+
+class DriftReport(Contract):
+    check_id: OperationId
+    status: Literal["succeeded", "failed"]
+    drifted: bool
+    resources: list[DriftedResource] = []
+    run_id: str | None = None
+    finished_at: AwareDatetime
+    error: str | None = None
+
+
 class Environment(Contract):
     environment_id: EnvironmentId
     request: EnvironmentRequest
@@ -78,6 +101,11 @@ class Environment(Contract):
     resources_may_exist: bool = False
     # Destroys started since the last other operation; bounds automatic retries.
     destroy_attempts: int = 0
+    # Drift is reported beside the lifecycle and never changes the state.
+    # The latest check started, and the latest report; the check is pending until they match.
+    drift_check: DriftCheck | None = None
+    drift: DriftReport | None = None
+    drift_requested_at: AwareDatetime | None = None
     created_at: AwareDatetime
     updated_at: AwareDatetime
 
@@ -93,6 +121,23 @@ class PipelineResult(Contract):
     run_id: str
     run_attempt: str
     outputs: dict[str, Any] = {}
+
+
+class DriftResult(Contract):
+    """Message the drift workflow sends; operation_id carries the check ID."""
+
+    operation_id: OperationId
+    nonce: str
+    environment_id: EnvironmentId
+    phase: Literal["drift"]
+    status: Literal["succeeded", "failed"]
+    run_id: str
+    run_attempt: str
+    outputs: dict[str, Any] = {}
+
+
+class DriftOutputs(Contract):
+    resources: Annotated[list[DriftedResource], Field(max_length=100)]
 
 
 class PlanOutputs(BaseModel):
