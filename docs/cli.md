@@ -52,8 +52,9 @@ sign in again. `logout` deletes the cached session.
 | `approve ENV_ID` | Approver other than the owner | Shows the current plan, asks for confirmation, and approves that plan's hash and request revision. If the plan or request changes after it was shown, the approval is refused. |
 | `reject ENV_ID` | Approver, owner | Rejects or withdraws a request before anything is deployed. |
 | `destroy ENV_ID` | Owner, operator | Removes the environment after confirmation. |
-| `status ENV_ID` | Anyone who can see it | State, current operation, and plan. |
-| `inspect ENV_ID` | Anyone who can see it | Everything in `status`, plus outputs and the audit trail. |
+| `drift-check ENV_ID` | Owner, approver, operator | Asks for a drift check on a `READY` environment; it starts within one reconciler sweep. Refused within an hour of the last check. |
+| `status ENV_ID` | Anyone who can see it | State, current operation, plan, and drift. |
+| `inspect ENV_ID` | Anyone who can see it | Everything in `status`, plus drifted resources, outputs, and the audit trail. |
 | `list [--state]` | Everyone | Requesters see their own environments; approvers and operators see all. |
 | `admin provisioning on\|off` | Operator | Stops or resumes new plans and deployments. Destroys continue. |
 

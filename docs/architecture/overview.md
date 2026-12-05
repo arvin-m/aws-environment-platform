@@ -23,7 +23,7 @@ flowchart TB
     worker --> db
     sched["EventBridge schedule"] --> recon["Reconciler Lambda<br/>expiry, stuck operations, drift"]
     recon --> db
-    recon -->|"run status"| gha
+    recon -->|"run status,<br/>drift checks"| gha
 ```
 
 The control plane (API, tables, queues, workers, state bucket) is deployed separately from the
@@ -69,7 +69,7 @@ loses the race is rejected, not merged.
 | Stale or replayed result | Results carry the operation ID and a one-time token; anything not matching the current operation is rejected. |
 | Cleanup fails | The environment stays `FAILED` with `resources may exist` and the error. The reconciler retries the destroy twice, 30 minutes apart, then reports it as `needs_attention` for an operator. |
 | Expiry overlaps deployment | The reconciler starts the expiry destroy only once no operation is in flight, so it never races a deployment. |
-| Resources changed outside the platform | The reconciler runs a refresh-only plan and reports drift without applying changes. |
+| Resources changed outside the platform | The reconciler starts a refresh-only plan for each `READY` environment once a day, or on request. Its report is recorded beside the lifecycle and never applied. |
 
 ## Trust boundaries
 
@@ -79,7 +79,7 @@ loses the race is rejected, not merged.
 | Approver | Approve or reject requests | Approve a request they created |
 | Operator | Retry, force cleanup, toggle provisioning off | Bypass the template allowlist |
 | API and worker roles | Read and write platform tables, dispatch workflows, read state | Create application resources |
-| `plan` pipeline role | Read state, write plan files | Change any resource |
+| `plan` pipeline role | Read state, write plan files, run drift checks | Change any resource |
 | `apply-environment` pipeline role | Manage allowlisted services tagged for an environment | Touch control-plane resources |
 | `apply-platform` pipeline role | Manage the control plane | Run from any branch other than `main` |
 
@@ -171,18 +171,36 @@ change as an audit event with actor `reconciler`.
 | `READY`, or `FAILED` after a plan or apply, past `expires_at` | Starts a destroy with reason `expired`; it runs through the worker and the destroy workflow like any other. |
 | `AWAITING_APPROVAL` past `expires_at` | Closes it as `DESTROYED` when nothing was deployed; destroys it when an earlier apply may have left resources. |
 | `FAILED` after a failed destroy | Starts another destroy 30 minutes after the failure, until three have run in a row, whatever the expiry. After that it only counts the environment as `needs_attention` each sweep and leaves it to an operator. |
+| `READY` with no drift check in 24 hours, or with one requested | Dispatches `drift.yml` with a new check ID and nonce, then records the check. A failed dispatch records nothing, so the next sweep tries again. |
 | A pending operation with no dispatch record after 15 minutes | Sends its work message again; the worker ignores duplicates. |
 | A pending operation whose run finished more than 5 minutes ago, or no longer exists on GitHub | Reads `results/<environment>/<operation>.json` from the state bucket and applies it with the same checks as a delivered result. Without a stored result, fails the operation with the run's conclusion; a failed apply keeps `resources may exist`, so a destroy is still required. |
 
 A result that arrives after the reconciler has failed its operation is refused as stale.
+
+## Drift
+
+A drift check is not an operation. `drift.yml` runs `terraform plan -refresh-only` with the
+`plan` role and reports the resources whose real configuration no longer matches the state, with
+the action Terraform would record for each, such as `update` or `delete`. Nothing is applied;
+correcting drift is a decision for the owner, usually a destroy and a new request.
+
+| Property | Mechanism |
+|---|---|
+| Never changes the lifecycle | The report is stored in its own fields. It does not change the state, the operation, or `pending_operation_id`, so it cannot start a dispatch. |
+| Never blocks a deployment | The run uses its own concurrency group, `drift-<environment>`, and `-lock=false`, which is safe because a refresh-only plan never writes state. Starting a destroy drops any check still running. |
+| Forged, old, or replayed reports | A report is accepted only if its environment, check ID, and nonce match the latest check and the environment is still `READY`. Anything else is a refused audit event; a repeat of an accepted report changes nothing. |
+| Bounded pipeline minutes | One check per `READY` environment every 24 hours. `envctl drift-check` asks for one sooner, and is refused within an hour of the last. |
+
+`envctl status` shows the last report, any check still running, and any pending request.
 
 ## Monitoring
 
 Every function logs JSON. Each line carries the Lambda request ID, and the worker, results, and
 reconciler lines also carry `environment_id`, `operation_id`, and `outcome`, so one query follows
 an operation across all of them. Each reconciler run ends with one `sweep` line that holds every
-outcome count, zeros included; metric filters turn `needs_attention` and `error` into the
-`EnvironmentPlatform` metrics `NeedsAttention` and `SweepErrors`.
+outcome count, zeros included; metric filters turn `needs_attention`, `error`, and `drifted` into
+the `EnvironmentPlatform` metrics `NeedsAttention`, `SweepErrors`, and `DriftedEnvironments`.
+`drifted` counts `READY` environments whose last report found drift, and has no alarm.
 
 | Alarm | Fires when |
 |---|---|
@@ -213,6 +231,7 @@ the state machine, so a refused caller learns nothing about the environment's st
 | `POST /environments/{id}/approve` | Approvers other than the requester. The body names the plan hash and request revision that were reviewed. |
 | `POST /environments/{id}/reject` | Approvers, or the owner withdrawing the request. |
 | `POST /environments/{id}/destroy` | The owner, or an operator for cleanup. |
+| `POST /environments/{id}/drift-check` | The owner, approvers, and operators. Asks the next reconciler sweep to check a `READY` environment for drift; returns `202`. |
 | `GET /environments`, `GET /environments/{id}`, `GET /environments/{id}/audit` | Requesters see their own environments; approvers and operators see all. |
 | `PUT /admin/provisioning` | Operators. |
 
