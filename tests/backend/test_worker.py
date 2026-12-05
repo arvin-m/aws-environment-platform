@@ -14,10 +14,11 @@ from envplat_backend.errors import ConflictError
 from envplat_backend.github import GitHubError, Run
 from envplat_backend.identity import Caller, Role
 from envplat_backend.service import EnvironmentService
-from envplat_backend.store import Store
+from envplat_backend.store import AuditEvent, Store
 from envplat_backend.worker import Dispatcher, ResultHandler
 from envplat_contracts.models import Environment
 from envplat_contracts.states import EnvironmentState, OperationStatus
+from envplat_contracts.transitions import StartDriftCheck, apply_event
 
 START = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
 TABLE = "envplat-control"
@@ -400,6 +401,97 @@ def test_result_racing_another_change_is_retried(
     monkeypatch.setattr(store, "get", lambda environment_id: environment)
     with pytest.raises(ConflictError):
         results.receive(_result(environment))
+
+
+# Drift reports
+
+
+def _checking(
+    service: EnvironmentService, results: ResultHandler, store: Store, clock: Clock
+) -> Environment:
+    planning = _request(service)
+    results.receive(_result(planning))
+    provisioning = service.approve(BOB, "demo-0001", plan_sha256="a" * 64, request_revision=1)
+    results.receive(_result(provisioning))
+    ready = store.get("demo-0001")
+    assert ready is not None and ready.state is EnvironmentState.READY
+    checking = apply_event(ready, StartDriftCheck(check_id="drift-1", nonce="n" * 24), clock())
+    audit = AuditEvent("demo-0001", "reconciler", "drift-check", "allowed", "drift-1", clock())
+    store.replace(checking, ready.version, audit)
+    return checking
+
+
+def _drift_report(**overrides: Any) -> str:
+    body = {
+        "operation_id": "drift-1",
+        "nonce": "n" * 24,
+        "environment_id": "demo-0001",
+        "phase": "drift",
+        "status": "succeeded",
+        "run_id": "9",
+        "run_attempt": "1",
+        "outputs": {"resources": [{"address": "aws_dynamodb_table.orders", "actions": ["update"]}]},
+    }
+    return json.dumps(body | overrides)
+
+
+def test_drift_report_is_recorded_and_audited(
+    service: EnvironmentService, results: ResultHandler, store: Store, clock: Clock
+) -> None:
+    checking = _checking(service, results, store, clock)
+    assert results.receive(_drift_report()) == "applied"
+    reported = store.get("demo-0001")
+    assert reported is not None and reported.drift is not None
+    assert reported.drift.drifted and reported.state is EnvironmentState.READY
+    assert reported.operation == checking.operation
+    [audit] = _audit(store, "drift-result")
+    assert (audit["actor"], audit["outcome"], audit["detail"]) == (
+        "pipeline",
+        "allowed",
+        "drift-1 succeeded run 9",
+    )
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"nonce": "x" * 24},
+        {"operation_id": "drift-2"},
+        {"outputs": {"resources": "everything"}},
+    ],
+    ids=["nonce", "check", "outputs"],
+)
+def test_forged_drift_report_is_refused_and_audited(
+    service: EnvironmentService,
+    results: ResultHandler,
+    store: Store,
+    clock: Clock,
+    override: dict[str, Any],
+) -> None:
+    checking = _checking(service, results, store, clock)
+    assert results.receive(_drift_report(**override)) == "refused"
+    assert store.get("demo-0001") == checking
+    [audit] = _audit(store, "drift-result")
+    assert audit["outcome"] == "refused"
+
+
+def test_replayed_drift_report_is_a_duplicate(
+    service: EnvironmentService, results: ResultHandler, store: Store, clock: Clock
+) -> None:
+    _checking(service, results, store, clock)
+    assert results.receive(_drift_report()) == "applied"
+    reported = store.get("demo-0001")
+    assert results.receive(_drift_report()) == "duplicate"
+    assert store.get("demo-0001") == reported
+
+
+def test_drift_report_never_blocks_a_destroy(
+    service: EnvironmentService, results: ResultHandler, store: Store, clock: Clock
+) -> None:
+    _checking(service, results, store, clock)
+    destroying = service.destroy(ALICE, "demo-0001")
+    assert results.receive(_drift_report()) == "refused"
+    assert store.get("demo-0001") == destroying
 
 
 def _declared_inputs(workflow: str) -> set[str]:
