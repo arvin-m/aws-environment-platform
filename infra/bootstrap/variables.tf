@@ -18,7 +18,7 @@ variable "role_workflows" {
   description = "Workflow files on main that may assume each pipeline role."
   type        = map(list(string))
   default = {
-    plan              = ["access-check.yml", "plan.yml"]
+    plan              = ["access-check.yml", "plan.yml", "drift.yml"]
     apply-environment = ["apply.yml", "destroy.yml"]
     apply-platform    = ["platform.yml"]
   }
