@@ -190,6 +190,13 @@ def destroy_environment(
     return environment_view(service.destroy(caller, environment_id))
 
 
+@app.post("/environments/{environment_id}/drift-check", status_code=202)
+def request_drift_check(
+    environment_id: str, caller: CallerDep, service: ServiceDep
+) -> EnvironmentView:
+    return environment_view(service.request_drift_check(caller, environment_id))
+
+
 @app.put("/admin/provisioning", status_code=204)
 def set_provisioning(body: ProvisioningSetting, caller: CallerDep, service: ServiceDep) -> None:
     service.set_provisioning(caller, body.enabled)

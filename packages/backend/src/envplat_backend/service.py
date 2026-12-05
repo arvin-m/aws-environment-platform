@@ -28,6 +28,7 @@ from envplat_contracts.transitions import (
     Approve,
     Event,
     Reject,
+    RequestDriftCheck,
     StartDestroy,
     StartPlan,
     apply_event,
@@ -146,6 +147,8 @@ class EnvironmentService:
             event = build(environment)
             now = self._clock()
             updated = apply_event(environment, event, now)
+            if updated is environment:
+                return environment
             detail = getattr(event, "operation_id", "")
             self._store.replace(
                 updated,
@@ -210,6 +213,16 @@ class EnvironmentService:
             )
 
         return self._transition(caller, environment_id, "destroy", authz.require_destroy, build)
+
+    def request_drift_check(self, caller: Caller, environment_id: str) -> Environment:
+        """Ask the next sweep to check for drift; a repeated request changes nothing."""
+        return self._transition(
+            caller,
+            environment_id,
+            "request-drift-check",
+            authz.require_drift_check,
+            lambda environment: RequestDriftCheck(),
+        )
 
     def get(self, caller: Caller, environment_id: str) -> Environment:
         environment = self._load(environment_id)

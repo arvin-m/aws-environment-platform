@@ -47,6 +47,11 @@ def require_destroy(caller: Caller, environment: Environment) -> None:
         raise ForbiddenError("only the owner or an operator can destroy this environment")
 
 
+def require_drift_check(caller: Caller, environment: Environment) -> None:
+    if not (_owns(caller, environment) or _reviewer(caller)):
+        raise ForbiddenError("only the owner, approvers, and operators can check drift")
+
+
 def require_operator(caller: Caller) -> None:
     if not caller.has(Role.OPERATOR):
         raise ForbiddenError("only operators can change platform settings")
