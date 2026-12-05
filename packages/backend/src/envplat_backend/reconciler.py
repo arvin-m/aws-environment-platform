@@ -1,4 +1,4 @@
-"""Scheduled sweep: expire environments, retry failed destroys, re-drive work, repair results."""
+"""Scheduled sweep: expire, retry failed destroys, check drift, re-drive work, repair results."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from pydantic import ValidationError
 from envplat_backend.errors import ConflictError
 from envplat_backend.github import GitHubApp, GitHubError, GitHubRuns, RunLookup
 from envplat_backend.store import AuditEvent, Store
-from envplat_backend.worker import FIND_MARGIN, WORKFLOWS
+from envplat_backend.worker import DRIFT_WORKFLOW, FIND_MARGIN, WORKFLOW_REF, WORKFLOWS
 from envplat_contracts.errors import ContractError
 from envplat_contracts.models import Environment, Operation, PipelineResult
 from envplat_contracts.states import EnvironmentState, OperationKind, OperationStatus
@@ -30,6 +30,7 @@ from envplat_contracts.transitions import (
     Reject,
     ResultReceived,
     StartDestroy,
+    StartDriftCheck,
     apply_event,
 )
 
@@ -40,6 +41,8 @@ RESULT_GRACE = timedelta(minutes=5)
 # A failed destroy is retried until this many have run, then left for an operator.
 MAX_DESTROY_ATTEMPTS = 3
 RETRY_DESTROY_AFTER = timedelta(minutes=30)
+# Each READY environment gets a refresh-only check this often, or sooner when one is requested.
+DRIFT_INTERVAL = timedelta(hours=24)
 RECONCILER = "reconciler"
 # Every sweep logs each of these, zero included, so the metrics built from them have no gaps.
 OUTCOMES = (
@@ -47,6 +50,8 @@ OUTCOMES = (
     "retried",
     "retry_waiting",
     "needs_attention",
+    "drift_started",
+    "drifted",
     "redriven",
     "restored",
     "failed",
@@ -55,7 +60,6 @@ OUTCOMES = (
 )
 
 _S = EnvironmentState
-EXPIRING = (_S.READY, _S.AWAITING_APPROVAL)
 IN_FLIGHT = (_S.PLANNING, _S.PROVISIONING, _S.DESTROYING)
 
 logger = logging.getLogger(__name__)
@@ -120,7 +124,7 @@ class Reconciler:
     def run(self) -> dict[str, int]:
         """Sweep once; one environment's failure never stops the others."""
         counts: Counter[str] = Counter()
-        sweeps = [(state, self._expire) for state in EXPIRING]
+        sweeps = [(_S.READY, self._check_ready), (_S.AWAITING_APPROVAL, self._expire)]
         sweeps += [(_S.FAILED, self._check_failed)]
         sweeps += [(state, self._check_in_flight) for state in IN_FLIGHT]
         for state, check in sweeps:
@@ -136,6 +140,8 @@ class Reconciler:
                 if outcome:
                     logger.info("environment checked", extra=fields | {"outcome": outcome})
                     counts[outcome] += 1
+                if environment.drift is not None and environment.drift.drifted:
+                    counts["drifted"] += 1
         return dict(counts)
 
     def _write(
@@ -176,6 +182,35 @@ class Reconciler:
         )
         self._write(environment, event, "expire", "allowed", operation_id)
         return "expired"
+
+    def _check_ready(self, environment: Environment) -> str | None:
+        expired = self._expire(environment)
+        if expired:
+            return expired
+        check = environment.drift_check
+        if (
+            check is not None
+            and environment.drift_requested_at is None
+            and self._clock() - check.started_at < DRIFT_INTERVAL
+        ):
+            return None
+        check_id, nonce = f"drift-{uuid.uuid4().hex}", secrets.token_urlsafe(32)
+        request = environment.request
+        # Dispatched before it is recorded, so a GitHub failure leaves the check due next sweep.
+        self._runs.dispatch(
+            DRIFT_WORKFLOW,
+            WORKFLOW_REF,
+            {
+                "environment_id": environment.environment_id,
+                "request_id": request.request_id,
+                "size": request.size,
+                "check_id": check_id,
+                "nonce": nonce,
+            },
+        )
+        event = StartDriftCheck(check_id=check_id, nonce=nonce)
+        self._write(environment, event, "drift-check", "allowed", check_id)
+        return "drift_started"
 
     def _check_failed(self, environment: Environment) -> str | None:
         operation = environment.operation

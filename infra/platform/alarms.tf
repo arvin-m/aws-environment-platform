@@ -35,8 +35,9 @@ locals {
   metric_namespace = "EnvironmentPlatform"
   # The reconciler logs one "sweep" line per run with every outcome count, zeros included.
   sweep_metrics = {
-    NeedsAttention = "needs_attention"
-    SweepErrors    = "error"
+    NeedsAttention      = "needs_attention"
+    SweepErrors         = "error"
+    DriftedEnvironments = "drifted"
   }
   dead_letter_queues = {
     work-dlq          = aws_sqs_queue.work_dlq.name
