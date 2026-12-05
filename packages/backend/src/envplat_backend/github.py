@@ -69,9 +69,7 @@ class WorkflowRuns(Protocol):
     def dispatch(self, workflow: str, ref: str, inputs: dict[str, str]) -> Run | None: ...
 
 
-class RunLookup(Protocol):
-    def find(self, workflow: str, operation_id: str, since: datetime) -> Run | None: ...
-
+class RunLookup(WorkflowRuns, Protocol):
     def status(self, run_id: str) -> RunStatus: ...
 
 

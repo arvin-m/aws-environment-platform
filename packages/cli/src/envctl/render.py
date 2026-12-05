@@ -50,6 +50,35 @@ def output_rows(outputs: dict[str, Any]) -> list[tuple[str, str]]:
     return rows
 
 
+def drift_line(env: dict[str, Any]) -> str:
+    report, check = env.get("drift"), env.get("drift_check")
+    parts = []
+    if report:
+        checked = _time(report["finished_at"])
+        if report["status"] == "failed":
+            parts.append(f"check failed at {checked}: {report.get('error') or 'no detail'}")
+        elif report["drifted"]:
+            count = len(report["resources"])
+            noun = "resource" if count == 1 else "resources"
+            parts.append(f"{count} {noun} changed outside the platform (checked {checked})")
+        else:
+            parts.append(f"none (checked {checked})")
+    if check and (not report or report["check_id"] != check["check_id"]):
+        parts.append(f"checking since {_time(check['started_at'])}")
+    if env.get("drift_requested_at"):
+        parts.append(f"check requested at {_time(env['drift_requested_at'])}")
+    return "; ".join(parts) or "-"
+
+
+def drift_rows(report: dict[str, Any] | None) -> list[tuple[str, str]]:
+    if not report:
+        return []
+    return [
+        (f"Drifted {resource['address']}", ", ".join(resource["actions"]))
+        for resource in report["resources"]
+    ]
+
+
 def plan_rows(plan: dict[str, Any] | None) -> list[tuple[str, str]]:
     if not plan:
         return [("Plan", "-")]
@@ -75,6 +104,7 @@ def environment(env: dict[str, Any], *, detail: bool = False) -> Table:
         ("Revision", str(env["request_revision"])),
         ("Operation", operation_line(env.get("operation"))),
         *plan_rows(env.get("plan")),
+        ("Drift", drift_line(env)),
     ]
     if detail:
         approval = env.get("approval")
@@ -92,9 +122,10 @@ def environment(env: dict[str, Any], *, detail: bool = False) -> Table:
             ("Created", _time(env["created_at"])),
             ("Updated", _time(env["updated_at"])),
         ]
+        rows += drift_rows(env.get("drift"))
         rows += output_rows(env["outputs"])
     for name, value in rows:
-        table.add_row(name, value if name == "State" else escape(value))
+        table.add_row(escape(name), value if name == "State" else escape(value))
     return table
 
 

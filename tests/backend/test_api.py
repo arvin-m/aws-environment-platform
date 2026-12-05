@@ -15,7 +15,7 @@ from envplat_backend.service import EnvironmentService
 from envplat_backend.store import AuditEvent, Store
 from envplat_contracts.models import PipelineResult
 from envplat_contracts.states import OperationKind
-from envplat_contracts.transitions import ResultReceived, apply_event
+from envplat_contracts.transitions import ResultReceived, StartDriftCheck, apply_event
 
 AsUser = Callable[[str], TestClient]
 PLAN_SHA = "a" * 64
@@ -389,3 +389,100 @@ def test_invalid_value_is_refused_with_a_short_reason(
     assert (response.status_code, response.json()["detail"]) == (422, reason)
     [refusal] = store.audit_events("demo-0001")
     assert refusal["detail"] == reason
+
+
+# Drift checks
+
+
+def _ready(as_user: AsUser, store: Store, clock: Clock) -> None:
+    _create(as_user)
+    _finish_plan(store, clock)
+    _approve(as_user, "bob")
+    environment = store.get("demo-0001")
+    assert environment is not None and environment.operation is not None
+    result = PipelineResult(
+        operation_id=environment.operation.operation_id,
+        nonce=environment.operation.nonce,
+        environment_id="demo-0001",
+        phase=OperationKind.APPLY,
+        status="succeeded",
+        run_id="3",
+        run_attempt="1",
+    )
+    updated = apply_event(environment, ResultReceived(result=result), clock())
+    store.replace(
+        updated,
+        environment.version,
+        AuditEvent("demo-0001", "worker", "result", "allowed", "apply", clock()),
+    )
+
+
+def _check(store: Store, clock: Clock) -> None:
+    environment = store.get("demo-0001")
+    assert environment is not None
+    updated = apply_event(environment, StartDriftCheck(check_id="drift-1", nonce="n" * 24), clock())
+    store.replace(
+        updated,
+        environment.version,
+        AuditEvent("demo-0001", "reconciler", "drift-check", "allowed", "drift-1", clock()),
+    )
+
+
+@pytest.mark.parametrize("user", ["alice", "bob", "olga"])
+def test_owner_approver_and_operator_can_request_a_drift_check(
+    as_user: AsUser, store: Store, clock: Clock, user: str
+) -> None:
+    _ready(as_user, store, clock)
+    response = as_user(user).post("/environments/demo-0001/drift-check")
+    assert response.status_code == 202, response.text
+    assert response.json()["drift_requested_at"] is not None
+    assert response.json()["state"] == "READY"
+    requests = [e for e in _audit(as_user) if e["action"] == "request-drift-check"]
+    assert [(e["actor"], e["outcome"]) for e in requests] == [(f"sub-{user}", "allowed")]
+
+
+def test_other_requester_cannot_request_a_drift_check(
+    as_user: AsUser, store: Store, clock: Clock
+) -> None:
+    _ready(as_user, store, clock)
+    assert as_user("carol").post("/environments/demo-0001/drift-check").status_code == 403
+    [refused] = [e for e in _audit(as_user) if e["action"] == "request-drift-check"]
+    assert refused["outcome"] == "refused"
+
+
+def test_drift_check_outside_ready_is_a_conflict(as_user: AsUser) -> None:
+    _create(as_user)
+    response = as_user("alice").post("/environments/demo-0001/drift-check")
+    assert response.status_code == 409
+    assert "PLANNING" in response.json()["error"]
+
+
+def test_repeated_drift_request_is_recorded_once(
+    as_user: AsUser, store: Store, clock: Clock
+) -> None:
+    _ready(as_user, store, clock)
+    first = as_user("alice").post("/environments/demo-0001/drift-check").json()
+    second = as_user("alice").post("/environments/demo-0001/drift-check").json()
+    assert second == first
+    assert len([e for e in _audit(as_user) if e["action"] == "request-drift-check"]) == 1
+
+
+def test_drift_request_soon_after_a_check_is_a_conflict(
+    as_user: AsUser, store: Store, clock: Clock
+) -> None:
+    _ready(as_user, store, clock)
+    _check(store, clock)
+    response = as_user("alice").post("/environments/demo-0001/drift-check")
+    assert response.status_code == 409
+    assert "less than an hour" in response.json()["error"]
+
+
+def test_drift_check_nonce_never_leaves_the_backend(
+    as_user: AsUser, store: Store, clock: Clock
+) -> None:
+    _ready(as_user, store, clock)
+    _check(store, clock)
+    body = as_user("alice").get("/environments/demo-0001").json()
+    assert body["drift_check"]["check_id"] == "drift-1"
+    assert "nonce" not in body["drift_check"]
+    assert "n" * 24 not in str(body)

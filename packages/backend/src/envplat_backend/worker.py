@@ -18,15 +18,22 @@ from envplat_backend.errors import ConflictError
 from envplat_backend.github import GitHubApp, GitHubError, GitHubRuns, Run, WorkflowRuns
 from envplat_backend.store import AuditEvent, Store
 from envplat_contracts.errors import ContractError
-from envplat_contracts.models import Environment, Operation, PipelineResult
+from envplat_contracts.models import DriftResult, Environment, Operation, PipelineResult
 from envplat_contracts.states import OperationKind, OperationStatus
-from envplat_contracts.transitions import OperationFailed, ResultReceived, apply_event
+from envplat_contracts.transitions import (
+    DriftReceived,
+    Event,
+    OperationFailed,
+    ResultReceived,
+    apply_event,
+)
 
 WORKFLOWS = {
     OperationKind.PLAN: "plan.yml",
     OperationKind.APPLY: "apply.yml",
     OperationKind.DESTROY: "destroy.yml",
 }
+DRIFT_WORKFLOW = "drift.yml"
 WORKFLOW_REF = "main"
 # Runs are searched from slightly before the operation started, for clock drift.
 FIND_MARGIN = timedelta(minutes=5)
@@ -136,15 +143,22 @@ class ResultHandler:
         self._clock = clock
 
     def receive(self, body: str) -> str:
-        """Apply a pipeline result to its environment; return what happened."""
-        result = PipelineResult.model_validate_json(body)
+        """Apply a pipeline result or drift report to its environment; return what happened."""
+        result: PipelineResult | DriftResult
+        event: Event
+        if _phase(body) == "drift":
+            result = DriftResult.model_validate_json(body)
+            event = DriftReceived(result=result)
+        else:
+            result = PipelineResult.model_validate_json(body)
+            event = ResultReceived(result=result)
         environment = self._store.get(result.environment_id)
         now = self._clock()
         if environment is None:
             return "unknown-environment"
         action = f"{result.phase}-result"
         try:
-            updated = apply_event(environment, ResultReceived(result=result), now)
+            updated = apply_event(environment, event, now)
         except (ContractError, ValidationError) as error:
             detail = f"{result.operation_id} run {result.run_id}: {error}"
             self._store.audit(
@@ -167,6 +181,14 @@ class ResultHandler:
             ),
         )
         return "applied"
+
+
+def _phase(body: str) -> object:
+    try:
+        message = json.loads(body)
+    except ValueError:
+        return None
+    return message.get("phase") if isinstance(message, dict) else None
 
 
 def log_fields(record: dict[str, Any]) -> dict[str, str]:

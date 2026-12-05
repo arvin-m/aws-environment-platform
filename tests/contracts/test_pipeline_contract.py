@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from envplat_contracts import models
-from envplat_contracts.models import PipelineResult
+from envplat_contracts.models import DriftResult, PipelineResult
 
 SCRIPTS = Path(__file__).parents[2] / ".github" / "scripts"
 
@@ -14,7 +14,7 @@ SCRIPTS = Path(__file__).parents[2] / ".github" / "scripts"
 def test_result_fields_match_what_the_workflows_send() -> None:
     script = (SCRIPTS / "report-result.sh").read_text()
     sent = set(re.findall(r"--arg (\w+) ", script)) | set(re.findall(r"\{(\w+): \$\w+\}", script))
-    assert sent == set(PipelineResult.model_fields)
+    assert sent == set(PipelineResult.model_fields) == set(DriftResult.model_fields)
 
 
 def _workflow_patterns() -> dict[str, str]:

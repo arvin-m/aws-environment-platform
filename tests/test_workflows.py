@@ -81,3 +81,32 @@ def test_results_are_stored_before_they_are_sent() -> None:
     stored = script.find('"s3://$STATE_BUCKET/results/$ENVIRONMENT_ID/$OPERATION_ID.json"')
     sent = script.find("aws sqs send-message")
     assert 0 <= stored < sent
+
+
+def _trusted_workflows() -> dict[str, set[str]]:
+    variables = (GITHUB.parent / "infra" / "bootstrap" / "variables.tf").read_text()
+    block = variables.split('variable "role_workflows"', 1)[1].split("\n}\n", 1)[0]
+    return {
+        role: set(re.findall(r'"([\w.-]+\.yml)"', files))
+        for role, files in re.findall(r"^\s+([\w-]+)\s+=\s+\[(.*?)\]", block, re.M)
+    }
+
+
+@pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda p: p.name)
+def test_every_role_a_workflow_assumes_trusts_it(workflow: Path) -> None:
+    trusted = _trusted_workflows()
+    for secret in re.findall(r"secrets\.ENVPLAT_(\w+)_ROLE_ARN", workflow.read_text()):
+        role = secret.lower().replace("_", "-")
+        assert workflow.name in trusted[role], (role, workflow.name)
+
+
+def test_drift_check_is_read_only_and_never_waits_for_a_deployment() -> None:
+    text = (GITHUB / "workflows" / "drift.yml").read_text()
+    assert re.findall(r"secrets\.(ENVPLAT_\w+_ROLE_ARN)", text) == ["ENVPLAT_PLAN_ROLE_ARN"]
+    commands = re.findall(r"terraform -chdir=\"\$TEMPLATE_DIR\" (\w+)", text)
+    assert commands == ["init", "plan", "show"]
+    assert "plan -refresh-only -lock=false" in text
+    [group] = re.findall(r"^\s+group: (.+)$", text, re.M)
+    assert group == "drift-${{ inputs.environment_id }}"
+    deployments = ["plan.yml", "apply.yml", "destroy.yml"]
+    assert all(group not in (GITHUB / "workflows" / w).read_text() for w in deployments)

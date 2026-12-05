@@ -18,6 +18,10 @@ from envplat_contracts.errors import (
 from envplat_contracts.models import (
     Approval,
     Contract,
+    DriftCheck,
+    DriftOutputs,
+    DriftReport,
+    DriftResult,
     Environment,
     EnvironmentRequest,
     Nonce,
@@ -37,6 +41,8 @@ from envplat_contracts.states import (
 )
 
 APPROVAL_WINDOW = timedelta(hours=1)
+# Bounds pipeline minutes: a requested check waits until the last one is this old.
+DRIFT_REQUEST_INTERVAL = timedelta(hours=1)
 
 _S = EnvironmentState
 
@@ -74,7 +80,30 @@ class OperationFailed(Contract):
     reason: Annotated[str, Field(min_length=1, max_length=500)]
 
 
-Event = StartPlan | Approve | Reject | StartDestroy | ResultReceived | OperationFailed
+class RequestDriftCheck(Contract):
+    pass
+
+
+class StartDriftCheck(Contract):
+    check_id: OperationId
+    nonce: Nonce
+
+
+class DriftReceived(Contract):
+    result: DriftResult
+
+
+Event = (
+    StartPlan
+    | Approve
+    | Reject
+    | StartDestroy
+    | ResultReceived
+    | OperationFailed
+    | RequestDriftCheck
+    | StartDriftCheck
+    | DriftReceived
+)
 
 
 def apply_event(
@@ -102,11 +131,79 @@ def apply_event(
                 now,
                 operation=operation,
                 destroy_attempts=_after_destroy(environment) + 1,
+                drift_check=None if drift_pending(environment) else environment.drift_check,
+                drift_requested_at=None,
             )
         case ResultReceived():
             return _receive(environment, event.result, now)
         case OperationFailed():
             return _operation_failed(environment, event, now)
+        case RequestDriftCheck():
+            return _request_drift_check(environment, now)
+        case StartDriftCheck():
+            _require_ready(environment)
+            check = DriftCheck(check_id=event.check_id, nonce=event.nonce, started_at=now)
+            return _update(environment, now, drift_check=check, drift_requested_at=None)
+        case DriftReceived():
+            return _receive_drift(environment, event.result, now)
+
+
+def drift_pending(environment: Environment) -> bool:
+    check, report = environment.drift_check, environment.drift
+    return check is not None and (report is None or report.check_id != check.check_id)
+
+
+def _require_ready(environment: Environment) -> None:
+    if environment.state is not _S.READY:
+        raise InvalidTransitionError(f"cannot check drift in {environment.state}")
+
+
+def _request_drift_check(environment: Environment, now: datetime) -> Environment:
+    _require_ready(environment)
+    if environment.drift_requested_at is not None:
+        return environment
+    check = environment.drift_check
+    if check is not None and now - check.started_at < DRIFT_REQUEST_INTERVAL:
+        raise InvalidTransitionError("a drift check started less than an hour ago")
+    return _update(environment, now, drift_requested_at=now)
+
+
+def _receive_drift(environment: Environment, result: DriftResult, now: datetime) -> Environment:
+    check = environment.drift_check
+    if (
+        check is None
+        or result.environment_id != environment.environment_id
+        or result.operation_id != check.check_id
+        or not hmac.compare_digest(result.nonce, check.nonce)
+    ):
+        raise StaleResultError("result does not belong to the current drift check")
+    previous = environment.drift
+    if previous is not None and previous.check_id == check.check_id:
+        if previous.status == result.status:
+            return environment
+        raise StaleResultError(f"drift check already finished as {previous.status}")
+    if environment.state is not _S.READY:
+        raise StaleResultError(f"environment is {environment.state}, not READY")
+    if result.status == "succeeded":
+        resources = DriftOutputs.model_validate(result.outputs).resources
+        report = DriftReport(
+            check_id=check.check_id,
+            status="succeeded",
+            drifted=bool(resources),
+            resources=resources,
+            run_id=result.run_id,
+            finished_at=now,
+        )
+    else:
+        report = DriftReport(
+            check_id=check.check_id,
+            status="failed",
+            drifted=False,
+            run_id=result.run_id,
+            finished_at=now,
+            error=f"run {result.run_id} failed",
+        )
+    return _update(environment, now, drift=report)
 
 
 def _start_plan(environment: Environment, event: StartPlan, now: datetime) -> Environment:
@@ -232,12 +329,15 @@ def _move(
 ) -> Environment:
     if not is_allowed(environment.state, target):
         raise InvalidTransitionError(f"{environment.state} cannot move to {target}")
+    return _update(environment, now, state=target, **changes)
+
+
+def _update(environment: Environment, now: datetime, **changes: Any) -> Environment:
     # model_copy skips validation, so rebuild to keep every invariant checked.
     return Environment.model_validate(
         {
             **environment.model_dump(),
             **{k: v.model_dump() if isinstance(v, Contract) else v for k, v in changes.items()},
-            "state": target,
             "version": environment.version + 1,
             "updated_at": now,
         }

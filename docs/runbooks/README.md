@@ -9,6 +9,7 @@ Each alarm's description names the runbook to follow. Alarms notify the SNS topi
 | `envplat-reconciler-errors` | [Reconciler errors](reconciler-errors.md) |
 | `envplat-work-dlq-messages`, `envplat-results-dlq-messages`, `envplat-dispatch-failures-messages` | [Dead-letter queues](dead-letter-queues.md) |
 | None; an operator decision | [Disabling provisioning](disable-provisioning.md) |
+| None; `envctl status` and the `DriftedEnvironments` metric | [Drifted environment](drifted-environment.md) |
 
 Commands assume an operator's `envctl` session and AWS credentials for the platform account.
 Find a request's log lines across every function with CloudWatch Logs Insights:

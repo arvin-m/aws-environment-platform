@@ -44,7 +44,7 @@ class FakeGitHub:
         for run in self.runs:
             if (
                 run.workflow == workflow
-                and run.inputs["operation_id"] == operation_id
+                and run.inputs.get("operation_id") == operation_id
                 and run.created_at >= since
             ):
                 return Run(run.run_id, f"https://example.test/runs/{run.run_id}")
@@ -66,7 +66,7 @@ class FakeGitHub:
         return next(run for run in self.runs if run.run_id == run_id)
 
     def for_operation(self, operation_id: str) -> list[FakeRun]:
-        return [run for run in self.runs if run.inputs["operation_id"] == operation_id]
+        return [run for run in self.runs if run.inputs.get("operation_id") == operation_id]
 
 
 class Queue:
@@ -135,6 +135,27 @@ class Platform:
         run.updated_at = self.clock()
         if report:
             ResultHandler(self.store, self.clock).receive(body)
+        return body
+
+    def finish_drift_check(
+        self, resources: list[dict[str, Any]], environment_id: str = "demo-0001"
+    ) -> str:
+        """Finish the latest drift run the way the drift workflow does; return its report."""
+        run = [r for r in self.github.runs if r.workflow == "drift.yml"][-1]
+        body = json.dumps(
+            {
+                "operation_id": run.inputs["check_id"],
+                "nonce": run.inputs["nonce"],
+                "environment_id": environment_id,
+                "phase": "drift",
+                "status": "succeeded",
+                "run_id": run.run_id,
+                "run_attempt": "1",
+                "outputs": {"resources": resources},
+            }
+        )
+        run.completed, run.conclusion, run.updated_at = True, "success", self.clock()
+        ResultHandler(self.store, self.clock).receive(body)
         return body
 
     def request(self, environment_id: str = "demo-0001", hours: int = 4) -> Environment:

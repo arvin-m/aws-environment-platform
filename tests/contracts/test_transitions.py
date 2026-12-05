@@ -16,6 +16,7 @@ from envplat_contracts.errors import (
     StaleResultError,
 )
 from envplat_contracts.models import (
+    DriftResult,
     Environment,
     EnvironmentRequest,
     PipelineResult,
@@ -23,14 +24,19 @@ from envplat_contracts.models import (
 )
 from envplat_contracts.states import TRANSITIONS, EnvironmentState, OperationStatus
 from envplat_contracts.transitions import (
+    DRIFT_REQUEST_INTERVAL,
     Approve,
+    DriftReceived,
     Event,
     OperationFailed,
     Reject,
+    RequestDriftCheck,
     ResultReceived,
     StartDestroy,
+    StartDriftCheck,
     StartPlan,
     apply_event,
+    drift_pending,
 )
 
 S = EnvironmentState
@@ -353,3 +359,139 @@ def test_operation_failure_after_the_result_is_stale() -> None:
     awaiting = _step(planning, _result(planning))
     with pytest.raises(StaleResultError):
         _step(awaiting, OperationFailed(operation_id=planning.operation.operation_id, reason="x"))
+
+
+# Drift
+
+
+DRIFTED = [{"address": "aws_dynamodb_table.orders", "actions": ["update"]}]
+
+
+def _checking(check_id: str = "drift-1") -> Environment:
+    return _step(environment_in(S.READY), StartDriftCheck(check_id=check_id, nonce=NONCE))
+
+
+def _drift(environment: Environment, status: str = "succeeded", **overrides: Any) -> DriftReceived:
+    assert environment.drift_check is not None
+    fields: dict[str, Any] = {
+        "operation_id": environment.drift_check.check_id,
+        "nonce": environment.drift_check.nonce,
+        "environment_id": environment.environment_id,
+        "phase": "drift",
+        "status": status,
+        "run_id": "5",
+        "run_attempt": "1",
+        "outputs": {"resources": DRIFTED} if status == "succeeded" else {},
+    }
+    return DriftReceived(result=DriftResult(**(fields | overrides)))
+
+
+def test_drift_report_is_recorded_without_changing_the_lifecycle() -> None:
+    checking = _checking()
+    assert drift_pending(checking)
+    reported = _step(checking, _drift(checking))
+    assert not drift_pending(reported)
+    assert reported.drift is not None and reported.drift.drifted
+    assert [r.address for r in reported.drift.resources] == ["aws_dynamodb_table.orders"]
+    assert reported.state is S.READY
+    assert (reported.operation, reported.plan, reported.outputs) == (
+        checking.operation,
+        checking.plan,
+        checking.outputs,
+    )
+    assert reported.version == checking.version + 1
+
+
+def test_untouched_environment_reports_no_drift() -> None:
+    checking = _checking()
+    reported = _step(checking, _drift(checking, outputs={"resources": []}))
+    assert reported.drift is not None and reported.drift.status == "succeeded"
+    assert not reported.drift.drifted
+
+
+def test_failed_check_is_reported_as_failed_not_as_clean() -> None:
+    checking = _checking()
+    reported = _step(checking, _drift(checking, status="failed"))
+    assert reported.drift is not None
+    assert (reported.drift.status, reported.drift.drifted) == ("failed", False)
+    assert reported.drift.error == "run 5 failed"
+
+
+@pytest.mark.parametrize(
+    "override",
+    [{"nonce": "x" * 24}, {"operation_id": "drift-other"}, {"environment_id": "other-env"}],
+    ids=["nonce", "check", "environment"],
+)
+def test_forged_drift_report_is_stale(override: dict[str, str]) -> None:
+    checking = _checking()
+    with pytest.raises(StaleResultError):
+        _step(checking, _drift(checking, **override))
+
+
+def test_report_from_a_replaced_check_is_stale() -> None:
+    first = _checking("drift-1")
+    old = _drift(first)
+    second = _step(first, StartDriftCheck(check_id="drift-2", nonce=NONCE))
+    with pytest.raises(StaleResultError):
+        _step(second, old)
+
+
+def test_replayed_drift_report_changes_nothing() -> None:
+    checking = _checking()
+    report = _drift(checking)
+    reported = _step(checking, report)
+    assert _step(reported, report) is reported
+    with pytest.raises(StaleResultError, match="already finished"):
+        _step(reported, _drift(checking, status="failed"))
+
+
+def test_drift_report_after_a_destroy_started_is_stale() -> None:
+    checking = _checking()
+    report = _drift(checking)
+    destroying = _step(
+        checking, StartDestroy(operation_id="op-destroy", nonce=NONCE, reason="requested")
+    )
+    assert destroying.drift_check is None
+    with pytest.raises(StaleResultError):
+        _step(destroying, report)
+
+
+def test_destroy_keeps_the_last_finished_report() -> None:
+    checking = _checking()
+    reported = _step(checking, _drift(checking))
+    destroying = _step(
+        reported, StartDestroy(operation_id="op-destroy", nonce=NONCE, reason="requested")
+    )
+    assert destroying.drift == reported.drift
+
+
+@pytest.mark.parametrize("source", [s for s in S if s is not S.READY])
+def test_drift_checks_run_only_on_ready_environments(source: EnvironmentState) -> None:
+    env = environment_in(source)
+    with pytest.raises(InvalidTransitionError):
+        _step(env, StartDriftCheck(check_id="drift-1", nonce=NONCE))
+    with pytest.raises(InvalidTransitionError):
+        _step(env, RequestDriftCheck())
+
+
+def test_drift_request_is_refused_soon_after_a_check() -> None:
+    checking = _checking()
+    with pytest.raises(InvalidTransitionError, match="less than an hour"):
+        _step(checking, RequestDriftCheck())
+    later = apply_event(checking, RequestDriftCheck(), NOW + DRIFT_REQUEST_INTERVAL)
+    assert later.drift_requested_at == NOW + DRIFT_REQUEST_INTERVAL
+
+
+def test_repeated_drift_request_changes_nothing_and_a_start_clears_it() -> None:
+    requested = _step(environment_in(S.READY), RequestDriftCheck())
+    assert requested.drift_requested_at == NOW
+    assert _step(requested, RequestDriftCheck()) is requested
+    started = _step(requested, StartDriftCheck(check_id="drift-1", nonce=NONCE))
+    assert started.drift_requested_at is None
+
+
+def test_drift_outputs_are_bounded() -> None:
+    checking = _checking()
+    many = [{"address": f"aws_s3_bucket.b{i}", "actions": ["update"]} for i in range(101)]
+    with pytest.raises(ValueError, match="resources"):
+        _step(checking, _drift(checking, outputs={"resources": many}))

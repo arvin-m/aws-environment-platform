@@ -320,6 +320,14 @@ def destroy(
         _finish(api, api.destroy(environment_id), wait, as_json)
 
 
+@app.command("drift-check")
+def drift_check(environment_id: EnvironmentArg, as_json: JsonOption = False) -> None:
+    """Check a READY environment for changes made outside the platform."""
+    with _reported():
+        env = build_api().request_drift_check(environment_id)
+        _emit(env, as_json, lambda: _show_environment(env))
+
+
 @app.command()
 def status(environment_id: EnvironmentArg, as_json: JsonOption = False) -> None:
     """Show an environment's state, current operation, and plan."""

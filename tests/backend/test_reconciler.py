@@ -14,6 +14,7 @@ from envplat_backend import reconciler as reconciler_module
 from envplat_backend.github import GitHubError, Run, RunStatus
 from envplat_backend.identity import Caller, Role
 from envplat_backend.reconciler import (
+    DRIFT_INTERVAL,
     MAX_DESTROY_ATTEMPTS,
     OUTCOMES,
     RETRY_DESTROY_AFTER,
@@ -33,6 +34,7 @@ BOB = Caller("sub-bob", "bob", frozenset({Role.APPROVER}))
 OLGA = Caller("sub-olga", "olga", frozenset({Role.OPERATOR}))
 BUCKET = "state-bucket"
 PLAN_SHA = "a" * 64
+WORKFLOW_DIR = Path(__file__).parents[2] / ".github" / "workflows"
 
 
 class Clock(Protocol):
@@ -47,6 +49,14 @@ class FakeRuns:
         self.statuses: dict[str, RunStatus] = {}
         self.failing: set[str] = set()
         self.deleted: set[str] = set()
+        self.dispatched: list[tuple[str, dict[str, str]]] = []
+        self.dispatch_fails = False
+
+    def dispatch(self, workflow: str, ref: str, inputs: dict[str, str]) -> Run | None:
+        if self.dispatch_fails:
+            raise GitHubError(502, "Bad gateway")
+        self.dispatched.append((workflow, inputs))
+        return Run(str(900 + len(self.dispatched)), "https://example.test/runs/drift")
 
     def find(self, workflow: str, operation_id: str, since: datetime) -> Run | None:
         return self.found.get(operation_id)
@@ -186,10 +196,12 @@ def test_expired_ready_environment_starts_a_destroy(
 def test_environment_before_expiry_is_left_alone(
     service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler
 ) -> None:
-    ready = _ready(service, store, clock)
+    _ready(service, store, clock)
+    assert reconciler.run() == {"drift_started": 1}
+    checked = store.get("demo-0001")
     clock.now += timedelta(hours=2) - timedelta(seconds=1)
     assert reconciler.run() == {}
-    assert store.get("demo-0001") == ready
+    assert store.get("demo-0001") == checked
 
 
 def test_expired_request_with_nothing_deployed_is_closed(
@@ -292,6 +304,151 @@ def test_expiry_waits_for_an_operation_in_flight(
     assert reconciler.run() == {}
     current = store.get("demo-0001")
     assert current is not None and current.state is S.PLANNING
+
+
+# Drift
+
+
+def _report_drift(store: Store, clock: Clock, resources: list[dict[str, Any]]) -> Environment:
+    current = store.get("demo-0001")
+    assert current is not None and current.drift_check is not None
+    body = {
+        "operation_id": current.drift_check.check_id,
+        "nonce": current.drift_check.nonce,
+        "environment_id": "demo-0001",
+        "phase": "drift",
+        "status": "succeeded",
+        "run_id": "901",
+        "run_attempt": "1",
+        "outputs": {"resources": resources},
+    }
+    assert ResultHandler(store, clock).receive(json.dumps(body)) == "applied"
+    reported = store.get("demo-0001")
+    assert reported is not None
+    return reported
+
+
+def test_ready_environment_gets_a_drift_check_bound_to_its_dispatch(
+    service: EnvironmentService,
+    store: Store,
+    clock: Clock,
+    runs: FakeRuns,
+    reconciler: Reconciler,
+) -> None:
+    ready = _ready(service, store, clock)
+    assert reconciler.run() == {"drift_started": 1}
+    checking = store.get("demo-0001")
+    assert checking is not None and checking.drift_check is not None
+    assert (checking.state, checking.operation) == (S.READY, ready.operation)
+    [(workflow, inputs)] = runs.dispatched
+    assert workflow == "drift.yml"
+    assert inputs == {
+        "environment_id": "demo-0001",
+        "request_id": "req-demo-0001",
+        "size": "small",
+        "check_id": checking.drift_check.check_id,
+        "nonce": checking.drift_check.nonce,
+    }
+    [audit] = _audit(store, "drift-check")
+    assert (audit["actor"], audit["detail"]) == ("reconciler", checking.drift_check.check_id)
+
+
+def test_drift_inputs_match_what_the_workflow_declares(
+    service: EnvironmentService,
+    store: Store,
+    clock: Clock,
+    runs: FakeRuns,
+    reconciler: Reconciler,
+) -> None:
+    _ready(service, store, clock)
+    reconciler.run()
+    [(workflow, inputs)] = runs.dispatched
+    text = (WORKFLOW_DIR / workflow).read_text()
+    block = text.split("    inputs:\n", 1)[1].split("\npermissions:", 1)[0]
+    assert set(inputs) == set(re.findall(r"^      (\w+):$", block, re.M))
+
+
+def test_drift_is_checked_once_per_interval(
+    service: EnvironmentService,
+    store: Store,
+    clock: Clock,
+    runs: FakeRuns,
+    reconciler: Reconciler,
+) -> None:
+    _request(service, clock, hours=72)
+    _finish(store, clock, "demo-0001")
+    service.approve(BOB, "demo-0001", plan_sha256=PLAN_SHA, request_revision=1)
+    _finish(store, clock, "demo-0001")
+    assert reconciler.run() == {"drift_started": 1}
+    clock.now += DRIFT_INTERVAL - timedelta(seconds=1)
+    assert reconciler.run() == {}
+    clock.now += timedelta(seconds=1)
+    assert reconciler.run() == {"drift_started": 1}
+    assert len(runs.dispatched) == 2
+
+
+def test_requested_drift_check_starts_on_the_next_sweep(
+    service: EnvironmentService,
+    store: Store,
+    clock: Clock,
+    runs: FakeRuns,
+    reconciler: Reconciler,
+) -> None:
+    _ready(service, store, clock)
+    reconciler.run()
+    clock.now += timedelta(hours=1)
+    service.request_drift_check(ALICE, "demo-0001")
+    assert reconciler.run() == {"drift_started": 1}
+    started = store.get("demo-0001")
+    assert started is not None and started.drift_requested_at is None
+    assert len(runs.dispatched) == 2
+
+
+def test_failed_drift_dispatch_records_nothing_and_is_tried_again(
+    service: EnvironmentService,
+    store: Store,
+    clock: Clock,
+    runs: FakeRuns,
+    reconciler: Reconciler,
+) -> None:
+    ready = _ready(service, store, clock)
+    runs.dispatch_fails = True
+    assert reconciler.run() == {"error": 1}
+    assert store.get("demo-0001") == ready
+    runs.dispatch_fails = False
+    assert reconciler.run() == {"drift_started": 1}
+
+
+def test_expiry_comes_before_a_drift_check(
+    service: EnvironmentService,
+    store: Store,
+    clock: Clock,
+    runs: FakeRuns,
+    reconciler: Reconciler,
+) -> None:
+    _ready(service, store, clock)
+    clock.now += timedelta(hours=2)
+    assert reconciler.run() == {"expired": 1}
+    assert runs.dispatched == []
+
+
+def test_drifted_environments_are_counted_every_sweep(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler
+) -> None:
+    _ready(service, store, clock)
+    reconciler.run()
+    _report_drift(store, clock, [{"address": "aws_dynamodb_table.orders", "actions": ["update"]}])
+    assert reconciler.run() == {"drifted": 1}
+    assert reconciler.run() == {"drifted": 1}
+
+
+def test_clean_report_is_not_counted(
+    service: EnvironmentService, store: Store, clock: Clock, reconciler: Reconciler
+) -> None:
+    _ready(service, store, clock)
+    reconciler.run()
+    _report_drift(store, clock, [])
+    assert reconciler.run() == {}
 
 
 # Re-drive
@@ -473,7 +630,8 @@ def test_state_sweep_follows_every_page() -> None:
 def test_every_outcome_is_logged_by_the_sweep() -> None:
     source = Path(reconciler_module.__file__).read_text()
     returned = set(re.findall(r'return "(\w+)"', source)) | {"error"}
-    assert returned == set(OUTCOMES)
+    counted = set(re.findall(r'counts\["(\w+)"\]', source))
+    assert returned | counted == set(OUTCOMES)
 
 
 def test_sweep_logs_every_count_with_zeros(
