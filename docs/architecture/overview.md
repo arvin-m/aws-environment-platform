@@ -181,7 +181,9 @@ A result that arrives after the reconciler has failed its operation is refused a
 
 A drift check is not an operation. `drift.yml` runs `terraform plan -refresh-only` with the
 `plan` role and reports the resources whose real configuration no longer matches the state, with
-the action Terraform would record for each, such as `update` or `delete`. Nothing is applied;
+the action Terraform would record for each, such as `update` or `delete`. Every apply ends with a
+refresh-only apply, so the state holds what AWS reports rather than what the create calls returned,
+and a check shows only changes made since. Nothing is applied by the check;
 correcting drift is a decision for the owner, usually a destroy and a new request.
 
 | Property | Mechanism |
