@@ -92,6 +92,13 @@ jobs:
           echo "ENDPOINT=$(jq -r .endpoint "$RUNNER_TEMP/result.json")" >> "$GITHUB_ENV"
       - name: Health check
         run: .github/scripts/health-check.sh "$ENDPOINT"
+      # State from the create calls differs from what AWS reads back; drift checks need the read.
+      - name: Record refreshed state
+        run: |
+          terraform -chdir="$TEMPLATE_DIR" show -json tfplan \
+            | jq '.variables | map_values(.value)' > "$RUNNER_TEMP/applied.tfvars.json"
+          terraform -chdir="$TEMPLATE_DIR" apply -refresh-only -auto-approve \
+            -var-file="$RUNNER_TEMP/applied.tfvars.json"
       - name: Report result
         run: .github/scripts/report-result.sh apply succeeded "$RUNNER_TEMP/result.json"
       - name: Report failure

@@ -110,3 +110,11 @@ def test_drift_check_is_read_only_and_never_waits_for_a_deployment() -> None:
     assert group == "drift-${{ inputs.environment_id }}"
     deployments = ["plan.yml", "apply.yml", "destroy.yml"]
     assert all(group not in (GITHUB / "workflows" / w).read_text() for w in deployments)
+
+
+def test_apply_records_refreshed_state_before_reporting_success() -> None:
+    # Drift checks compare against state; state from the create calls alone reports false drift.
+    text = (GITHUB / "workflows" / "apply.yml").read_text()
+    refreshed = text.find("apply -refresh-only -auto-approve")
+    reported = text.find("report-result.sh apply succeeded")
+    assert 0 <= text.find("apply tfplan") < refreshed < reported
