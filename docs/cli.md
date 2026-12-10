@@ -13,7 +13,7 @@ command on the `PATH` instead (dependencies resolved at install time):
 uv tool install ./packages/cli
 ```
 
-Point it at a deployed platform. The three values are outputs of the platform Terraform:
+Point it at a [deployed platform](setup.md). The three values are outputs of the platform Terraform:
 
 ```bash
 envctl configure \

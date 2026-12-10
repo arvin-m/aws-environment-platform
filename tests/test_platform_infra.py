@@ -166,3 +166,13 @@ def test_roles_that_can_end_an_environment_can_release_its_place(role: str) -> N
     policy = re.search(rf'data "aws_iam_policy_document" "{role}" \{{\n(.*?)\n\}}', SOURCE, re.S)
     assert policy
     assert '"dynamodb:UpdateItem"' in policy.group(1)
+
+
+def test_deploy_supplies_every_variable_without_a_default() -> None:
+    blocks = re.findall(r'variable "(\w+)" \{\n(.*?)\n\}', SOURCE, re.S)
+    required = {name for name, body in blocks if not re.search(r"^  default\s*=", body, re.M)}
+    github = PLATFORM.parent.parent / ".github"
+    deploy = (github / "workflows" / "platform.yml").read_text()
+    deploy += (github / "scripts" / "platform-env.sh").read_text()
+    assert required
+    assert required - set(re.findall(r"TF_VAR_(\w+)", deploy)) == set()

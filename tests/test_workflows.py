@@ -118,3 +118,15 @@ def test_apply_records_refreshed_state_before_reporting_success() -> None:
     refreshed = text.find("apply -refresh-only -auto-approve")
     reported = text.find("report-result.sh apply succeeded")
     assert 0 <= text.find("apply tfplan") < refreshed < reported
+
+
+def test_setup_guide_lists_every_repository_setting() -> None:
+    guide = (GITHUB.parent / "docs" / "setup.md").read_text()
+    documented = set(re.findall(r"^\| `(\w+)` \| (secret|variable)", guide, re.M))
+    kinds = {"secrets": "secret", "vars": "variable"}
+    used = {
+        (name, kinds[kind])
+        for workflow in WORKFLOWS
+        for kind, name in re.findall(r"\b(secrets|vars)\.(\w+)", workflow.read_text())
+    }
+    assert documented == used

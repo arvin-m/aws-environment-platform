@@ -48,7 +48,11 @@ variable "dispatch_max_record_age_seconds" {
 variable "login_domain_prefix" {
   description = "Globally unique prefix of the Cognito login domain."
   type        = string
-  default     = "envplat-hollow-lantern-6037"
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.login_domain_prefix))
+    error_message = "Set 1 to 63 lowercase letters, digits, or hyphens, with no hyphen at either end."
+  }
 }
 
 variable "login_callback_url" {
