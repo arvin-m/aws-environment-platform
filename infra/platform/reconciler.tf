@@ -8,7 +8,7 @@ resource "aws_iam_role" "reconciler" {
 data "aws_iam_policy_document" "reconciler" {
   statement {
     sid       = "ControlTable"
-    actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"]
+    actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"]
     resources = [aws_dynamodb_table.control.arn, "${aws_dynamodb_table.control.arn}/index/*"]
   }
 

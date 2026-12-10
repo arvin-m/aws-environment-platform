@@ -104,7 +104,7 @@ resource "aws_iam_role" "results" {
 data "aws_iam_policy_document" "results_function" {
   statement {
     sid       = "ControlTable"
-    actions   = local.control_actions
+    actions   = concat(local.control_actions, ["dynamodb:UpdateItem"])
     resources = local.control_items
   }
 
