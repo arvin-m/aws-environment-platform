@@ -5,6 +5,8 @@ approver, every step through `envctl`, and no manual changes to platform state. 
 output are as printed, shortened where marked with `...`, and with the AWS account ID replaced by
 `<account-id>`. Durations come from the audit timestamps at the end.
 
+[Failure and recovery](failure-recovery.md) records a run in which things go wrong.
+
 ## 1. Request
 
 The requester asks for a small `orders-api` environment for two hours. The platform validates the

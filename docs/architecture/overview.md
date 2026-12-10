@@ -59,6 +59,9 @@ loses the race is rejected, not merged.
 
 ## Reliability mechanisms
 
+[Failure and recovery](../failure-recovery.md) shows a failed cleanup and a lost result on the deployed
+platform.
+
 | Concern | Mechanism |
 |---|---|
 | Request recorded but never dispatched | The state change and its pending operation are one DynamoDB write; the stream produced by that write is the dispatch. An operation still undispatched after 15 minutes is queued again by the reconciler. |
