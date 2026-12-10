@@ -63,6 +63,7 @@ loses the race is rejected, not merged.
 |---|---|
 | Request recorded but never dispatched | The state change and its pending operation are one DynamoDB write; the stream produced by that write is the dispatch. An operation still undispatched after 15 minutes is queued again by the reconciler. |
 | Concurrent operations on one environment | FIFO message group per environment, plus version-checked writes as the guarantee. |
+| Simultaneous requests for the last place | The active environment limits are conditions on the write that records a request, so requests that arrive together cannot both take it. |
 | Duplicate delivery | Each operation has an ID; a worker that finds the operation already started resumes it instead of dispatching again. |
 | Dispatch response lost | Each run is named with its operation ID, so the existing run is found before dispatching again. |
 | Pipeline result lost | Each result is stored in the state bucket before it is sent. The reconciler finds finished runs that never reported and applies the stored result, or fails the operation if none exists. |
@@ -220,6 +221,18 @@ alarm's description names its runbook in [`docs/runbooks`](../runbooks/README.md
 The item `CONFIG` / `provisioning` in the control table holds `enabled`. When it is false or
 missing, no new plan or apply is dispatched. Destroys continue, so disabling provisioning never
 strands a running environment.
+
+## Active environment limits
+
+`Policy.max_active_per_owner` and `Policy.max_active` in `envplat_contracts` cap how many
+environments can exist at once, for one owner and across the platform. An environment counts from
+its request until it is `DESTROYED`. A `FAILED` one still counts, because its resources may exist.
+
+The control table keeps the active IDs as string sets: `ACTIVE#PLATFORM`, and
+`ACTIVE#OWNER#<sub>` for each owner. The write that records a request adds the ID to both, on the
+condition that each has room. The write that records `DESTROYED` removes it, whether that came
+from a destroy, a rejection, expiry, or a repair. A request over a limit is refused with `422`,
+names the limit, and is audited. Lowering a limit affects only new requests.
 
 ## API
 

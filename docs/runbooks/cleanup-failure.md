@@ -62,3 +62,15 @@ Only when the destroy workflow itself cannot run (for example, its state file is
 the resources found in step 3 in the console or CLI, then confirm both commands in step 3 return
 nothing. The environment record stays `FAILED`; leave it, since the reconciler only counts it and
 no new environment can reuse its ID. Record what was removed in the environment's issue or ticket.
+
+The record also keeps its place in the active environment limits. Release it once step 3 returns
+nothing, using the owner shown by `envctl inspect demo-0001 --json`:
+
+```bash
+for key in ACTIVE#PLATFORM "ACTIVE#OWNER#<owner>"; do
+  aws dynamodb update-item --table-name envplat-control \
+    --key "{\"pk\": {\"S\": \"$key\"}, \"sk\": {\"S\": \"ACTIVE\"}}" \
+    --update-expression "DELETE environment_ids :id" \
+    --expression-attribute-values '{":id": {"SS": ["demo-0001"]}}'
+done
+```

@@ -47,7 +47,7 @@ sign in again. `logout` deletes the cached session.
 
 | Command | Who | Does |
 |---|---|---|
-| `request ENV_ID [--size] [--hours] [--request-id]` | Requester | Records the request and starts its plan. A repeated `--request-id` returns the original request instead of creating another. |
+| `request ENV_ID [--size] [--hours] [--request-id]` | Requester | Records the request and starts its plan. Refused once the owner or the platform has reached its limit of active environments. A repeated `--request-id` returns the original request instead of creating another. |
 | `plan ENV_ID [--size] [--hours]` | Owner, operator | Plans again, revising the request if a size or expiry is given. |
 | `approve ENV_ID` | Approver other than the owner | Shows the current plan, asks for confirmation, and approves that plan's hash and request revision. If the plan or request changes after it was shown, the approval is refused. |
 | `reject ENV_ID` | Approver, owner | Rejects or withdraws a request before anything is deployed. |

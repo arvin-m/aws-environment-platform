@@ -159,3 +159,10 @@ def test_alarm_email_stays_out_of_logs() -> None:
     assert variable and re.search(r"sensitive\s*=\s*true", variable.group(1))
     workflow = (PLATFORM.parents[1] / ".github" / "workflows" / "platform.yml").read_text()
     assert "TF_VAR_alarm_email: ${{ secrets." in workflow
+
+
+@pytest.mark.parametrize("role", ["api", "results_function", "reconciler"])
+def test_roles_that_can_end_an_environment_can_release_its_place(role: str) -> None:
+    policy = re.search(rf'data "aws_iam_policy_document" "{role}" \{{\n(.*?)\n\}}', SOURCE, re.S)
+    assert policy
+    assert '"dynamodb:UpdateItem"' in policy.group(1)

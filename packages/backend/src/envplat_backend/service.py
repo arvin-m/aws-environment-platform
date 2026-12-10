@@ -123,6 +123,8 @@ class EnvironmentService:
                     now,
                     environment.version,
                 ),
+                max_active_per_owner=self._policy.max_active_per_owner,
+                max_active=self._policy.max_active,
             )
         except (DecisionError, ContractError, ValidationError) as error:
             self._refuse(caller, environment_id, "request", error)
