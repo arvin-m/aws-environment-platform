@@ -12,11 +12,13 @@ from typing import TYPE_CHECKING, Any
 
 from envplat_backend.errors import ConflictError
 from envplat_backend.github import Run
+from envplat_contracts.errors import PolicyViolationError
 from envplat_contracts.models import Environment
 from envplat_contracts.states import EnvironmentState, OperationStatus
 
 if TYPE_CHECKING:
     from types_boto3_dynamodb.client import DynamoDBClient
+    from types_boto3_dynamodb.type_defs import TransactWriteItemTypeDef
 
 OWNER_INDEX = "by-owner"
 STATE_INDEX = "by-state"
@@ -41,6 +43,14 @@ def _env_key(environment_id: str) -> dict[str, Any]:
 def _dispatch_key(environment_id: str, operation_id: str) -> dict[str, Any]:
     # Kept apart from META so recording a run never re-triggers the dispatch pipe.
     return {"pk": {"S": f"ENV#{environment_id}"}, "sk": {"S": f"DISPATCH#{operation_id}"}}
+
+
+def _active_keys(owner: str) -> list[dict[str, Any]]:
+    """Keys of the owner's and the platform's sets of active environment IDs."""
+    return [
+        {"pk": {"S": f"ACTIVE#OWNER#{owner}"}, "sk": {"S": "ACTIVE"}},
+        {"pk": {"S": "ACTIVE#PLATFORM"}, "sk": {"S": "ACTIVE"}},
+    ]
 
 
 def _environment_item(environment: Environment) -> dict[str, Any]:
@@ -91,8 +101,18 @@ class Store:
         ).get("Item")
         return _from_item(item) if item else None
 
-    def create(self, environment: Environment, request_id: str, audit: AuditEvent) -> None:
-        """Record a new environment and claim its request ID in one transaction."""
+    def create(
+        self,
+        environment: Environment,
+        request_id: str,
+        audit: AuditEvent,
+        *,
+        max_active_per_owner: int,
+        max_active: int,
+    ) -> None:
+        """Record an environment, claim its request ID, and take an active place in one write."""
+        owner = environment.request.owner
+        limits = (max_active_per_owner, max_active)
         try:
             self._client.transact_write_items(
                 TransactItems=[
@@ -115,11 +135,57 @@ class Store:
                             "ConditionExpression": "attribute_not_exists(pk)",
                         }
                     },
+                    *(
+                        self._take_place(key, environment.environment_id, limit)
+                        for key, limit in zip(_active_keys(owner), limits, strict=True)
+                    ),
                     {"Put": {"TableName": self._table, "Item": _audit_item(audit)}},
                 ]
             )
         except self._client.exceptions.TransactionCanceledException as error:
-            raise ConflictError("environment ID or request ID already in use") from error
+            # One reason per item, in the order written above.
+            failed = [
+                reason.get("Code") == "ConditionalCheckFailed"
+                for reason in error.response["CancellationReasons"]
+            ]
+            if any(failed[:2]):
+                raise ConflictError("environment ID or request ID already in use") from error
+            messages = (
+                f"limit of {max_active_per_owner} active environments per owner reached",
+                f"limit of {max_active} active environments on the platform reached",
+            )
+            reasons = [m for m, full in zip(messages, failed[2:4], strict=True) if full]
+            if reasons:
+                raise PolicyViolationError(reasons) from error
+            raise ConflictError("another request was being recorded; try again") from error
+
+    def _take_place(
+        self, key: dict[str, Any], environment_id: str, limit: int
+    ) -> TransactWriteItemTypeDef:
+        return {
+            "Update": {
+                "TableName": self._table,
+                "Key": key,
+                "UpdateExpression": "ADD environment_ids :id",
+                "ConditionExpression": (
+                    "attribute_not_exists(environment_ids) OR size(environment_ids) < :limit"
+                ),
+                "ExpressionAttributeValues": {
+                    ":id": {"SS": [environment_id]},
+                    ":limit": {"N": str(limit)},
+                },
+            }
+        }
+
+    def _release_place(self, key: dict[str, Any], environment_id: str) -> TransactWriteItemTypeDef:
+        return {
+            "Update": {
+                "TableName": self._table,
+                "Key": key,
+                "UpdateExpression": "DELETE environment_ids :id",
+                "ExpressionAttributeValues": {":id": {"SS": [environment_id]}},
+            }
+        }
 
     def request_owner(self, request_id: str) -> tuple[str, str] | None:
         """Return the environment ID and owner already holding a request ID."""
@@ -132,6 +198,11 @@ class Store:
 
     def replace(self, environment: Environment, expected_version: int, audit: AuditEvent) -> None:
         """Write the next environment only if nobody changed it since it was read."""
+        released = (
+            _active_keys(environment.request.owner)
+            if environment.state is EnvironmentState.DESTROYED
+            else []
+        )
         try:
             self._client.transact_write_items(
                 TransactItems=[
@@ -145,6 +216,7 @@ class Store:
                             },
                         }
                     },
+                    *(self._release_place(key, environment.environment_id) for key in released),
                     {"Put": {"TableName": self._table, "Item": _audit_item(audit)}},
                 ]
             )

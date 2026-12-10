@@ -20,6 +20,9 @@ class Policy:
     # Expiry is computed by the client, so it arrives slightly after it was measured.
     clock_allowance: timedelta = timedelta(minutes=1)
     max_lifetime: timedelta = timedelta(days=7)
+    # Environments not yet DESTROYED; checked in the write that records a request.
+    max_active_per_owner: int = 3
+    max_active: int = 10
 
 
 def validate_request(request: EnvironmentRequest, policy: Policy, now: datetime) -> None:
