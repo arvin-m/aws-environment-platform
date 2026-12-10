@@ -47,8 +47,8 @@ stateDiagram-v2
     PLANNING --> FAILED
     PROVISIONING --> FAILED
     DESTROYING --> FAILED
-    FAILED --> PLANNING: operator retry
-    FAILED --> DESTROYING: operator cleanup
+    FAILED --> PLANNING: planned again
+    FAILED --> DESTROYING: cleanup or automatic retry
 ```
 
 `FAILED` records which operation failed and the inventory known at that point. It never implies
@@ -59,8 +59,8 @@ loses the race is rejected, not merged.
 
 ## Reliability mechanisms
 
-[Failure and recovery](../failure-recovery.md) shows a failed cleanup and a lost result on the deployed
-platform.
+[Failure and recovery](../failure-recovery.md) shows a failed cleanup and a lost result on the
+deployed platform.
 
 | Concern | Mechanism |
 |---|---|
@@ -82,7 +82,7 @@ platform.
 | Requester | Create requests, view and destroy own environments | Approve any request; view others' environments |
 | Approver | Approve or reject requests | Approve a request they created |
 | Operator | Retry, force cleanup, toggle provisioning off | Bypass the template allowlist |
-| API and worker roles | Read and write platform tables, dispatch workflows, read state | Create application resources |
+| Control-plane roles | Read and write the control table; dispatch workflows (worker and reconciler); read stored results (reconciler) | Create application resources; read Terraform state |
 | `plan` pipeline role | Read state, write plan files, run drift checks | Change any resource |
 | `apply-environment` pipeline role | Manage allowlisted services tagged for an environment | Touch control-plane resources |
 | `apply-platform` pipeline role | Manage the control plane | Run from any branch other than `main` |
@@ -122,7 +122,7 @@ Environment resources are named `envplat-env-<environment-id>-...` and their rol
 
 | Control | Effect |
 |---|---|
-| Permissions boundary `envplat-platform-boundary` | Every control-plane role under `/envplat/platform/` is capped at the control table and its stream, platform queues, integration secrets, and its own logs. No such role can change IAM or create application resources. |
+| Permissions boundary `envplat-platform-boundary` | Every control-plane role under `/envplat/platform/` is capped at the control table and its stream, platform queues, integration secrets, stored pipeline results, and its own logs. No such role can change IAM or create application resources. |
 | `iam:PermissionsBoundary` condition | `apply-platform` can create a role only under `/envplat/platform/` with that boundary attached. |
 | Explicit denies | `apply-platform` cannot read or write secret values, remove or edit the boundary, or touch `envplat-env-*` functions, logs, and roles. |
 | `$default` JWT route | The API's only route requires a Cognito access token with the `envplat/api` scope, so an added path cannot be reached anonymously. |
@@ -245,7 +245,7 @@ the state machine, so a refused caller learns nothing about the environment's st
 | Route | Allowed callers |
 |---|---|
 | `POST /environments` | Requesters. Idempotent on `request_id`; validates policy, records the request, and starts its plan in one write. |
-| `POST /environments/{id}/plan` | The owner, or an operator retrying from `FAILED`. A body with `size` or `expires_at` revises the request and invalidates the current plan. |
+| `POST /environments/{id}/plan` | The owner, or an operator. A body with `size` or `expires_at` revises the request and invalidates the current plan. |
 | `POST /environments/{id}/approve` | Approvers other than the requester. The body names the plan hash and request revision that were reviewed. |
 | `POST /environments/{id}/reject` | Approvers, or the owner withdrawing the request. |
 | `POST /environments/{id}/destroy` | The owner, or an operator for cleanup. |

@@ -10,7 +10,7 @@ CLI must install without the backend's dependencies.
 - A `uv` workspace with three Python packages: `contracts` (Pydantic models and the state
   machine), `backend` (API and workers), and `cli` (`envctl`).
 - Terraform under `infra/`: `platform/` for the control plane, `templates/` for environments.
-- Python 3.14, the newest runtime AWS Lambda supports.
+- Python 3.14 everywhere, matching the Lambda runtime.
 - Ruff for lint and format, mypy in strict mode, pytest.
 
 ## Consequences
