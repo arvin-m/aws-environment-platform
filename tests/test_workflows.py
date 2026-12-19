@@ -61,6 +61,19 @@ def test_job_environment_takes_no_settings_from_plain_variables() -> None:
         assert not re.findall(r"^\s+\w+: \$\{\{ vars\.(?!AWS_REGION\b)", workflow.read_text(), re.M)
 
 
+def test_deploy_masks_identifiers_before_terraform_prints_them() -> None:
+    steps = _run_blocks((GITHUB / "workflows" / "platform.yml").read_text())
+    mask = next(i for i, step in enumerate(steps) if "mask-identifiers.sh" in step)
+    plan = next(i for i, step in enumerate(steps) if " plan " in step)
+    assert mask < plan
+
+    script = (GITHUB / "scripts" / "mask-identifiers.sh").read_text()
+    masked = set(re.findall(r"\.(\w+)\.value", script))
+    outputs = (GITHUB.parent / "infra" / "platform" / "outputs.tf").read_text()
+    assert masked == {"api_url", "user_pool_id", "cli_client_id"}
+    assert masked <= set(re.findall(r'^output "(\w+)"', outputs, re.M))
+
+
 def test_apply_fetches_the_bundle_the_plan_stored() -> None:
     # The apply has its own operation ID, so only the approved hash can name the plan's bundle.
     workflows = GITHUB / "workflows"
