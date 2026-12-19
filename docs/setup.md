@@ -109,6 +109,9 @@ gh workflow run access-check.yml --ref main
 gh workflow run platform.yml --ref main
 ```
 
+The first deployment's log shows the generated API, user pool, and client IDs, which do not exist
+until then. Later deployments mask them.
+
 If the access check is refused, compare the `sub` it prints with `github_subject_prefix` in
 `infra/bootstrap/terraform.tfvars`.
 

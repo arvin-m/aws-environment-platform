@@ -49,6 +49,8 @@ jobs:
         run: .github/scripts/build-backend.sh "$PLATFORM_DIR/.build/backend"
       - name: Terraform init
         run: terraform -chdir="$PLATFORM_DIR" init -backend-config="bucket=$STATE_BUCKET"
+      - name: Mask identifiers
+        run: .github/scripts/mask-identifiers.sh "$PLATFORM_DIR"
       - name: Terraform plan
         run: terraform -chdir="$PLATFORM_DIR" plan -out=tfplan
       - name: Terraform apply
