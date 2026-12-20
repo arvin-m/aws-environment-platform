@@ -11,13 +11,13 @@ flowchart TB
     cli["envctl (CLI)"] -->|"JWT (Cognito)"| api["HTTP API + API Lambda<br/>authorization, policy, transitions"]
     api --> db[("DynamoDB<br/>requests, environments,<br/>operations, audit events")]
     db -->|stream| pipe["EventBridge Pipe"]
-    pipe --> work[["SQS FIFO<br/>group = environment"]]
+    pipe --> work["SQS FIFO<br/>group = environment"]
     work --> worker["Worker Lambda"]
     worker -->|"workflow_dispatch<br/>(GitHub App token)"| gha["GitHub Actions"]
     gha -->|"OIDC role"| tf["Terraform"]
     tf --> env["Application environment<br/>API Gateway + Lambda + DynamoDB"]
     tf --> state[("S3<br/>state, plans")]
-    gha -->|"OIDC role"| results[["SQS<br/>pipeline results"]]
+    gha -->|"OIDC role"| results["SQS<br/>pipeline results"]
     results --> resultfn["Results Lambda"]
     resultfn --> db
     worker --> db
